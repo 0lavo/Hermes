@@ -1,0 +1,178 @@
+using Hermes.Api.Auth;
+using Hermes.Api.Data;
+using Hermes.Api.Entities;
+using Hermes.Api.Questions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace Hermes.Api.Controllers;
+
+// Dúvidas da sessão ativa (US07, US10, US13). Os votos entram no passo seguinte.
+[ApiController]
+[Authorize]
+public class QuestionsController : ControllerBase
+{
+    private readonly HermesDbContext _db;
+    private readonly IRoomAccessService _access;
+
+    public QuestionsController(HermesDbContext db, IRoomAccessService access)
+    {
+        _db = db;
+        _access = access;
+    }
+
+    // Um aluno que entrou na sessão ativa submete uma dúvida. O autor conta como o 1.º voto (RF14)
+    // e o anonimato fica copiado para a dúvida nesse momento.
+    [HttpPost("api/sessions/{code}/questions")]
+    [ProducesResponseType(typeof(QuestionDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Create(string code, CreateQuestionRequest request)
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        var access = await _access.CheckParticipantAsync(code, userId.Value);
+        if (access.Result != AccessResult.Allowed)
+        {
+            return ParticipantAccessError(access.Result);
+        }
+
+        var participant = access.Participant!;
+        var question = new Question
+        {
+            SessionId = participant.SessionId,
+            AuthorId = participant.Id,
+            IsAnonymous = participant.IsAnonymous,
+            Text = request.Text.Trim(),
+            Votes = { new Vote { ParticipantId = participant.Id } }
+        };
+
+        _db.Questions.Add(question);
+        await _db.SaveChangesAsync();
+
+        var authorName = await _db.Users.Where(u => u.Id == userId.Value).Select(u => u.Name).FirstAsync();
+        var dto = new QuestionDto(
+            question.Id,
+            question.Text,
+            StatusText(question.Status),
+            1,
+            question.IsAnonymous ? null : authorName,
+            question.CreatedAt,
+            question.AnsweredAt);
+
+        return StatusCode(StatusCodes.Status201Created, dto);
+    }
+
+    // Lista as dúvidas pendentes (por defeito) ou respondidas da sessão ativa, das mais votadas para as menos
+    // votadas (RF17). Vê quem é dono da sala ou participante da sessão; o dono recebe sempre votedByMe = false.
+    [HttpGet("api/sessions/{code}/questions")]
+    [ProducesResponseType(typeof(List<QuestionItemDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> List(string code, [FromQuery] string? status)
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        QuestionStatus wanted;
+        switch (status?.Trim().ToLowerInvariant())
+        {
+            case null:
+            case "":
+            case "pending":
+                wanted = QuestionStatus.Pending;
+                break;
+            case "answered":
+                wanted = QuestionStatus.Answered;
+                break;
+            default:
+                return BadRequest(new ErrorResponse("O estado tem de ser pending ou answered."));
+        }
+
+        int sessionId;
+        var myParticipantId = 0; // os ids começam em 1, por isso 0 nunca coincide com um voto
+
+        var owner = await _access.CheckOwnerAsync(code, userId.Value);
+        if (owner.Result == AccessResult.RoomNotFound)
+        {
+            return NotFound(new ErrorResponse("Sala não encontrada."));
+        }
+
+        if (owner.Result == AccessResult.Allowed)
+        {
+            var active = await _db.Sessions.FirstOrDefaultAsync(s => s.RoomId == owner.Room!.Id && s.EndedAt == null);
+            if (active is null)
+            {
+                return Conflict(new ErrorResponse("Esta sala não tem uma sessão ativa."));
+            }
+
+            sessionId = active.Id;
+        }
+        else
+        {
+            var access = await _access.CheckParticipantAsync(code, userId.Value);
+            if (access.Result != AccessResult.Allowed)
+            {
+                return ParticipantAccessError(access.Result);
+            }
+
+            sessionId = access.Session!.Id;
+            myParticipantId = access.Participant!.Id;
+        }
+
+        var rows = await _db.Questions
+            .Where(q => q.SessionId == sessionId && q.Status == wanted)
+            .OrderByDescending(q => q.Votes.Count)
+            .ThenBy(q => q.CreatedAt)
+            .Select(q => new
+            {
+                q.Id,
+                q.Text,
+                q.Status,
+                q.CreatedAt,
+                q.AnsweredAt,
+                q.IsAnonymous,
+                AuthorName = q.Author.User.Name,
+                Votes = q.Votes.Count,
+                VotedByMe = q.Votes.Any(v => v.ParticipantId == myParticipantId)
+            })
+            .ToListAsync();
+
+        // O nome só sai da API quando o aluno escolheu ficar visível.
+        var items = rows.Select(r => new QuestionItemDto(
+            r.Id,
+            r.Text,
+            StatusText(r.Status),
+            r.Votes,
+            r.IsAnonymous ? null : r.AuthorName,
+            r.CreatedAt,
+            r.AnsweredAt,
+            r.VotedByMe)).ToList();
+
+        return Ok(items);
+    }
+
+    private static string StatusText(QuestionStatus status) => status.ToString().ToLowerInvariant();
+
+    // Mapeamento do docs/permissoes.md: RoomNotFound → 404, NoActiveSession → 409, NotParticipant → 403.
+    private IActionResult ParticipantAccessError(AccessResult result) => result switch
+    {
+        AccessResult.RoomNotFound => NotFound(new ErrorResponse("Sala não encontrada.")),
+        AccessResult.NoActiveSession => Conflict(new ErrorResponse("Esta sala não tem uma sessão ativa.")),
+        _ => StatusCode(StatusCodes.Status403Forbidden, new ErrorResponse("Entra na sala antes de participares."))
+    };
+}
