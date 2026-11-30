@@ -17,3 +17,9 @@ public record QuestionDto(int Id, string Text, string Status, int Votes, string?
 
 // Item de GET /api/sessions/{code}/questions: o QuestionDto mais "votedByMe".
 public record QuestionItemDto(int Id, string Text, string Status, int Votes, string? Author, DateTime CreatedAt, DateTime? AnsweredAt, bool VotedByMe);
+
+// Respostas dos votos: POST devolve { id, votes }; DELETE acrescenta "removed"
+// (true quando a dúvida ficou sem votos e saiu da lista).
+public record VoteResponse(int Id, int Votes);
+
+public record UnvoteResponse(int Id, int Votes, bool Removed);
