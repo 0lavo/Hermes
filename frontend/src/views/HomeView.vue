@@ -3,6 +3,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useStudentRoomNavigation } from '@/composables/useStudentRoomNavigation'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import JoinRoomModal from '@/components/rooms/JoinRoomModal.vue'
 
@@ -11,15 +12,7 @@ const authStore = useAuthStore()
 
 const isJoinModalOpen = ref(false)
 
-const joinedRoom = ref<{
-  code: string
-  anonymous: boolean
-} | null>(null)
-
-function handleJoined(data: { code: string; anonymous: boolean }) {
-  joinedRoom.value = data
-  isJoinModalOpen.value = false
-}
+const { enterStudentRoom } = useStudentRoomNavigation()
 
 async function handleLogout() {
   authStore.logout()
@@ -61,38 +54,13 @@ async function handleLogout() {
           Entrar numa sala
         </BaseButton>
       </section>
-
-      <!-- Confirmação da entrada -->
-      <section
-        v-if="joinedRoom"
-        role="status"
-        class="mt-8 rounded-xl border border-emerald-200 bg-emerald-50
-               p-5 text-emerald-900 dark:border-emerald-900
-               dark:bg-emerald-950 dark:text-emerald-200"
-      >
-        <h2 class="font-bold">Entrada na sala confirmada!</h2>
-
-        <p class="mt-2 text-sm">
-          Sala: {{ joinedRoom.code }}
-        </p>
-
-        <p class="mt-1 text-sm">
-          Identidade:
-          {{ joinedRoom.anonymous ? 'Anónima' : 'Visível' }}
-        </p>
-
-        <p class="mt-3 text-xs">
-          O espaço de participação será disponibilizado
-          numa próxima etapa do projeto.
-        </p>
-      </section>
     </main>
 
     <!-- Modal da US09 -->
     <JoinRoomModal
       :open="isJoinModalOpen"
       @close="isJoinModalOpen = false"
-      @joined="handleJoined"
+      @joined="enterStudentRoom"
     />
   </div>
 </template>

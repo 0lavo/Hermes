@@ -63,7 +63,7 @@ function createMockConnection() {
 
   const current = {
     state: HubConnectionState.Disconnected as HubConnectionState,
-    
+
     start: vi.fn<() => Promise<void>>(async () => {
       current.state = HubConnectionState.Connected
     }),

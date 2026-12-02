@@ -12,6 +12,7 @@ const sampleEmail = ref('')
 const sampleRoomName = ref('')
 const modalInput = ref('')
 const formFeedback = ref('')
+const demoQuestionVoted = ref(false)
 
 const handleDemoSubmit = () => {
   formFeedback.value = `Formulário submetido com sucesso! Sala: "${sampleRoomName.value || 'Sem nome'}"`
@@ -155,7 +156,9 @@ const handleDemoSubmit = () => {
             author="Mariana Silva"
             :anonymous="false"
             question="Qual é a diferença prática entre autenticação baseada em sessão e JWT neste projeto?"
-            :votes="12"
+            :votes="demoQuestionVoted ? 13 : 12"
+            :voted-by-me="demoQuestionVoted"
+            @vote="demoQuestionVoted = !demoQuestionVoted"
             tag="Segurança"
             status="live"
             status-text="Open"
@@ -164,6 +167,7 @@ const handleDemoSubmit = () => {
           <StudentQuestionCard
             author="João Pedro Costa"
             :anonymous="true"
+            :disabled="true"
             question="O exame final vai incluir matéria das aulas práticas de Docker e CI/CD?"
             :votes="27"
             tag="Avaliação"

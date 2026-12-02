@@ -93,6 +93,25 @@ describe('JoinRoomModal - US09', () => {
     expect(wrapper.emitted('joined')?.[0]).toEqual([{ code: '482913', anonymous: false }])
   })
 
+  it('altera a identidade na mesma sala e usa a resposta do servidor', async () => {
+    await wrapper.setProps({ open: false, roomCode: '482913', currentAnonymous: false })
+    await wrapper.setProps({ open: true })
+
+    expect(wrapper.find('#join-room-code').exists()).toBe(false)
+    const [visibleOption, anonymousOption] = wrapper.findAll<HTMLInputElement>('input[type="radio"]')
+    expect(visibleOption?.element.checked).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    expect(mockedJoinRoom).not.toHaveBeenCalled()
+
+    mockedJoinRoom.mockResolvedValue({ anonymous: false })
+    await anonymousOption!.setValue()
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mockedJoinRoom).toHaveBeenCalledExactlyOnceWith('482913', true)
+    expect(wrapper.emitted('joined')).toEqual([[{ code: '482913', anonymous: false }]])
+  })
+
   it.each([
     [400, 'Os dados enviados são inválidos.'],
     [403, 'O dono da sala não pode entrar como participante.'],

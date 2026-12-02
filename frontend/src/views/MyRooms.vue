@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useStudentRoomNavigation } from '@/composables/useStudentRoomNavigation'
 import {
   createRoom,
   endRoom,
@@ -33,6 +34,7 @@ type RoomExtended = Omit<Room, 'status'> & {
 
 const router = useRouter()
 const authStore = useAuthStore()
+const { enterStudentRoom } = useStudentRoomNavigation()
 
 const rooms = ref<RoomExtended[]>([])
 const isLoading = ref(false)
@@ -41,6 +43,10 @@ const copiedKey = ref<string | null>(null)
 
 // Room filter
 const roomFilter = ref<'all' | 'Live' | 'Ready'>('all')
+const roomPreviewLimit = 3
+const showAllRooms = ref(false)
+const latestStartedRoomKey = ref<string | null>(null)
+const confirmedStarts = new Map<string, number>()
 
 // Join room modal
 const isJoinOpen = ref(false)
@@ -141,11 +147,40 @@ const allActivePool = computed(() =>
   }),
 )
 
+function getRoomStartTime(room: RoomExtended): number {
+  const startedAt = [room.startedAt, room.started_at]
+    .map((value) => value ? Date.parse(value) : NaN)
+    .find(Number.isFinite)
+
+  return startedAt ?? confirmedStarts.get(getRoomKey(room)) ?? 0
+}
+
 const activeRooms = computed(() => {
-  if (roomFilter.value === 'all') return allActivePool.value
-  return allActivePool.value.filter(
-    (room) => normalizeStatus(room.status) === roomFilter.value,
+  const filtered = allActivePool.value.filter(
+    (room) => roomFilter.value === 'all' || normalizeStatus(room.status) === roomFilter.value,
   )
+
+  const latestKey = latestStartedRoomKey.value
+
+  return filtered.sort((a, b) => {
+    const aIsLatest = getRoomKey(a) === latestKey
+    const bIsLatest = getRoomKey(b) === latestKey
+    if (aIsLatest !== bIsLatest) return aIsLatest ? -1 : 1
+
+    const aIsLive = normalizeStatus(a.status) === 'Live'
+    const bIsLive = normalizeStatus(b.status) === 'Live'
+
+    if (aIsLive !== bIsLive) return aIsLive ? -1 : 1
+    return aIsLive ? getRoomStartTime(b) - getRoomStartTime(a) : 0
+  })
+})
+
+const visibleRooms = computed(() =>
+  showAllRooms.value ? activeRooms.value : activeRooms.value.slice(0, roomPreviewLimit),
+)
+
+watch(roomFilter, () => {
+  showAllRooms.value = false
 })
 
 const archivedRooms = computed(() => {
@@ -213,8 +248,8 @@ function formatDateTime(room: RoomExtended): string {
   })
 }
 
-async function loadRooms() {
-  isLoading.value = true
+async function loadRooms(showLoading = true) {
+  if (showLoading) isLoading.value = true
   errorMessage.value = ''
 
   try {
@@ -290,11 +325,16 @@ async function confirmStartRoom() {
   errorMessage.value = ''
 
   try {
-    await startRoom(roomCode)
-    target.status = 'Live'
+    const started = await startRoom(roomCode)
+    const key = getRoomKey(target)
+    confirmedStarts.set(key, Date.now())
+    latestStartedRoomKey.value = key
+    rooms.value = [
+      { ...target, startedAt: undefined, started_at: undefined, ...started, status: 'Live' },
+      ...rooms.value.filter((room) => getRoomKey(room) !== key),
+    ]
     roomToStart.value = null
     openInNewTab(`/dashboard/${roomCode}`)
-    await loadRooms()
   } catch {
     await loadRooms()
     errorMessage.value = 'Could not start room. Please try again.'
@@ -320,10 +360,11 @@ async function confirmEndRoom() {
 
   try {
     await endRoom(target.code)
+    confirmedStarts.delete(getRoomKey(target))
     target.status = 'Ready'
     roomToEnd.value = null
 
-    await loadRooms()
+    await loadRooms(false)
   } catch {
     await loadRooms()
     errorMessage.value = 'Could not end room. Please try again.'
@@ -332,7 +373,7 @@ async function confirmEndRoom() {
   }
 }
 
-function requestArchiveRoom(_room: RoomExtended) {
+function requestArchiveRoom() {
   // Temporarily disabled until backend endpoints are implemented
 }
 
@@ -345,11 +386,11 @@ async function confirmArchiveRoom() {
   roomToArchive.value = null
 }
 
-function handleRestoreRoom(_room: RoomExtended) {
+function handleRestoreRoom() {
   // Temporarily disabled until backend endpoints are implemented
 }
 
-function requestDeletePermanent(_room: RoomExtended) {
+function requestDeletePermanent() {
   // Temporarily disabled until backend endpoints are implemented
 }
 
@@ -387,7 +428,7 @@ function handleExportCsv() {
   const csvBody = [headers, ...rows]
     .map((row) =>
       row
-        .map((cell) => `"${String(cell ?? '').replaceAll('"', '""')}"`)
+        .map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`)
         .join(';'),
     )
     .join('\r\n')
@@ -525,7 +566,7 @@ onMounted(() => {
           class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6"
         >
           <BaseCard
-            v-for="room in activeRooms"
+            v-for="room in visibleRooms"
             :key="getRoomKey(room)"
             :active="normalizeStatus(room.status) === 'Live'"
             class="flex flex-col justify-between gap-5"
@@ -634,12 +675,24 @@ onMounted(() => {
                 block
                 :disabled="true"
                 title="Coming soon (requires backend archive support)"
-                @click="requestArchiveRoom(room)"
+                @click="requestArchiveRoom()"
               >
                 Archive
               </BaseButton>
             </div>
           </BaseCard>
+        </div>
+
+        <div v-if="!isLoading && activeRooms.length > roomPreviewLimit" class="mt-5 flex justify-center">
+          <BaseButton
+            variant="primary"
+            size="lg"
+            class="w-full sm:w-auto sm:min-w-48"
+            :aria-expanded="showAllRooms"
+            @click="showAllRooms = !showAllRooms"
+          >
+            {{ showAllRooms ? 'Show less' : 'Show all rooms' }}
+          </BaseButton>
         </div>
       </section>
 
@@ -744,7 +797,7 @@ onMounted(() => {
                     block
                     :disabled="true"
                     title="Coming soon (requires backend restore support)"
-                    @click="handleRestoreRoom(room)"
+                    @click="handleRestoreRoom()"
                   >
                     Restore
                   </BaseButton>
@@ -755,7 +808,7 @@ onMounted(() => {
                     block
                     :disabled="true"
                     title="Coming soon (requires backend delete support)"
-                    @click="requestDeletePermanent(room)"
+                    @click="requestDeletePermanent()"
                   >
                     Delete
                   </BaseButton>
@@ -841,7 +894,7 @@ onMounted(() => {
                         size="sm"
                         :disabled="true"
                         title="Coming soon (requires backend restore support)"
-                        @click="handleRestoreRoom(room)"
+                        @click="handleRestoreRoom()"
                       >
                         Restore
                       </BaseButton>
@@ -852,7 +905,7 @@ onMounted(() => {
                         size="sm"
                         :disabled="true"
                         title="Coming soon (requires backend delete support)"
-                        @click="requestDeletePermanent(room)"
+                        @click="requestDeletePermanent()"
                       >
                         Delete permanently
                       </BaseButton>
@@ -901,6 +954,7 @@ onMounted(() => {
     <JoinRoomModal
       :open="isJoinOpen"
       @close="closeJoinModal"
+      @joined="enterStudentRoom"
     />
 
     <!-- Create Room Modal -->

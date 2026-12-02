@@ -42,8 +42,9 @@ export async function joinRoom(
   return response.data
 }
 
-export async function startRoom(code: string): Promise<void> {
-  await api.post(`/sessions/${encodeURIComponent(code)}/start`)
+export async function startRoom(code: string): Promise<Room> {
+  const { data } = await api.post<Room>(`/sessions/${encodeURIComponent(code)}/start`)
+  return data
 }
 
 export async function endRoom(code: string): Promise<void> {

@@ -1,6 +1,5 @@
-
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import BaseBadge from './BaseBadge.vue'
 
 interface Props {
@@ -8,6 +7,9 @@ interface Props {
   anonymous?: boolean
   question: string
   votes: number
+  votedByMe?: boolean
+  voting?: boolean
+  disabled?: boolean
   tag?: string
   status?: 'live' | 'ready' | 'ended' | 'tag'
   statusText?: string
@@ -16,47 +18,35 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   anonymous: false,
   votes: 0,
+  votedByMe: false,
+  voting: false,
+  disabled: false,
   status: 'live',
   statusText: 'Open',
 })
 
 const emit = defineEmits<{
-  (e: 'vote', newVotes: number): void
+  (e: 'vote'): void
 }>()
 
-const hasVoted = ref(false)
-const currentVotes = ref(props.votes)
-
 const displayAuthor = computed(() =>
-  props.anonymous ? 'Anonymous' : props.author
+  props.anonymous ? 'Anonymous' : props.author,
 )
 
 const voteLabel = computed(() =>
-  hasVoted.value ? 'Remove your vote' : 'Vote for this question'
+  props.votedByMe
+    ? 'Remove your vote'
+    : 'Vote for this question',
 )
 
-// Sincronizar votos com o componente pai
-watch(
-  () => props.votes,
-  (newVotes) => {
-    currentVotes.value = newVotes
-  }
+const voteDisabled = computed(() =>
+  props.disabled || props.voting,
 )
 
-// Gerir votação
 function handleVote() {
-  if (hasVoted.value) {
-    if (currentVotes.value > 0) {
-      currentVotes.value -= 1
-    }
+  if (voteDisabled.value) return
 
-    hasVoted.value = false
-  } else {
-    currentVotes.value += 1
-    hasVoted.value = true
-  }
-
-  emit('vote', currentVotes.value)
+  emit('vote')
 }
 </script>
 
@@ -71,20 +61,23 @@ function handleVote() {
     <button
       type="button"
       @click="handleVote"
-      :aria-pressed="hasVoted"
+      :aria-pressed="votedByMe"
       :aria-label="voteLabel"
+      :disabled="voteDisabled"
+      :aria-busy="voting"
       :class="[
         'flex flex-col items-center justify-center w-14 h-[68px]',
         'shrink-0 rounded-xl border transition-all duration-200',
         'cursor-pointer select-none',
-        hasVoted
+        'disabled:cursor-not-allowed disabled:opacity-60',
+        votedByMe
           ? 'bg-[#4f46e5] border-[#4f46e5] text-white shadow-sm'
           : 'bg-slate-50 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 hover:border-indigo-300 dark:hover:border-indigo-500/50',
       ]"
     >
       <!-- Voted Icon -->
       <svg
-        v-if="hasVoted"
+        v-if="votedByMe"
         class="w-4 h-4 shrink-0"
         fill="none"
         viewBox="0 0 24 24"
@@ -117,7 +110,7 @@ function handleVote() {
       </svg>
 
       <span class="text-lg font-bold leading-5 mt-1 tabular-nums">
-        {{ currentVotes }}
+        {{ votes }}
       </span>
     </button>
 

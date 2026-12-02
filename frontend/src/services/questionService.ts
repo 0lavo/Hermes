@@ -1,0 +1,75 @@
+import { api } from './api'
+
+export type QuestionStatus = 'pending' | 'answered'
+
+export interface Question {
+  id: number
+  text: string
+  status: QuestionStatus
+  votes: number
+  author: string | null
+  createdAt: string
+  answeredAt: string | null
+}
+
+export interface QuestionItem extends Question {
+  votedByMe: boolean
+}
+
+export interface VoteResponse {
+  id: number
+  votes: number
+}
+
+export interface UnvoteResponse extends VoteResponse {
+  removed: boolean
+}
+
+// Consultar dúvidas da sessão
+export async function getQuestions(
+  code: string,
+  status: QuestionStatus = 'pending',
+  signal?: AbortSignal,
+): Promise<QuestionItem[]> {
+  const { data } = await api.get<QuestionItem[]>(
+    `/sessions/${encodeURIComponent(code)}/questions`,
+    { params: { status }, ...(signal && { signal }) },
+  )
+
+  return data
+}
+
+// Submeter uma dúvida
+export async function createQuestion(
+  code: string,
+  text: string,
+): Promise<Question> {
+  const { data } = await api.post<Question>(
+    `/sessions/${encodeURIComponent(code)}/questions`,
+    { text: text.trim() },
+  )
+
+  return data
+}
+
+// Votar numa dúvida
+export async function voteQuestion(
+  id: number,
+): Promise<VoteResponse> {
+  const { data } = await api.post<VoteResponse>(
+    `/questions/${id}/votes`,
+  )
+
+  return data
+}
+
+// Retirar o voto
+export async function unvoteQuestion(
+  id: number,
+): Promise<UnvoteResponse> {
+  const { data } = await api.delete<UnvoteResponse>(
+    `/questions/${id}/votes`,
+  )
+
+  return data
+}
