@@ -2,13 +2,15 @@
 
 ## Estado atual
 
-O frontend do Hermes está configurado e integrado com o backend .NET para autenticação e entrada em salas.
+O frontend do Hermes está configurado e integrado com o backend .NET para autenticação, gestão e entrada em salas e comunicação em tempo real.
 
 Já permite criar contas, iniciar sessão com email e palavra-passe ou Google, terminar sessão e recuperar a autenticação depois de atualizar a página.
 
 A **US09 — Entrada numa sala e escolha de identidade/anonimato** também está implementada no frontend. Um utilizador autenticado pode introduzir o código de uma sala ativa, escolher como pretende participar e enviar o pedido ao backend.
 
-As páginas de Login e Registo e o modal de entrada numa sala são responsivos e utilizam os componentes visuais do projeto. A página inicial já apresenta uma saudação e o acesso ao modal, mas o **dashboard definitivo**, a listagem de salas e os arquivos continuam em desenvolvimento.
+As páginas de Login e Registo e o modal de entrada numa sala são responsivos e utilizam os componentes visuais do projeto. A página pública apresenta o Hermes e a página **My Rooms** permite listar, criar, iniciar e encerrar salas, bem como aceder ao modal de entrada. Os dashboards das sessões, a listagem de salas participadas e as operações de arquivo continuam em desenvolvimento.
+
+A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligação autenticada, gestão de grupos, receção de eventos e reconexão automática. A integração nos dashboards será feita numa etapa posterior.
 
 ## Tecnologias
 
@@ -16,6 +18,7 @@ As páginas de Login e Registo e o modal de entrada numa sala são responsivos e
 - Vue Router — navegação e proteção de rotas.
 - Pinia — gestão do estado da autenticação.
 - Axios — comunicação HTTP com a API .NET.
+- `@microsoft/signalr` — comunicação em tempo real com o backend.
 - Tailwind CSS — estilos e responsividade.
 - Google Identity Services — autenticação com Google.
 - Vitest + Vue Test Utils — testes unitários e de componentes.
@@ -25,10 +28,12 @@ As páginas de Login e Registo e o modal de entrada numa sala são responsivos e
 
 | Ficheiro ou pasta | Descrição |
 |---|---|
-| `src/main.ts` | Inicialização do Vue, Pinia e Router |
+| `src/main.ts` | Inicialização do Vue, Pinia e Router; encerramento do SignalR quando o JWT anterior é removido ou substituído |
 | `src/App.vue` | Componente principal da aplicação |
 | `src/router/index.ts` | Configuração e proteção de rotas |
-| `src/views/HomeView.vue` | Página inicial provisória, saudação, entrada numa sala e Logout |
+| `src/views/HomeHermes.vue` | Página inicial pública |
+| `src/views/HomeView.vue` | Página provisória, saudação, entrada numa sala e Logout |
+| `src/views/MyRooms.vue` | Listagem e gestão de salas, acesso ao modal de entrada e Logout |
 | `src/views/LoginView.vue` | Página de Login |
 | `src/views/RegisterView.vue` | Página de Registo |
 | `src/views/DesignSystemTest.vue` | Página de testes dos componentes visuais |
@@ -38,7 +43,8 @@ As páginas de Login e Registo e o modal de entrada numa sala são responsivos e
 | `src/stores/auth.ts` | Estado, recuperação e limpeza da sessão |
 | `src/services/api.ts` | Cliente Axios com envio automático do JWT |
 | `src/services/authService.ts` | Pedidos aos endpoints de autenticação |
-| `src/services/roomService.ts` | Pedido de entrada numa sala |
+| `src/services/roomService.ts` | Pedidos REST de listagem, criação, início, encerramento e entrada em salas |
+| `src/services/signalRService.ts` | Ligação SignalR autenticada, grupos, eventos e recuperação da ligação |
 | `src/__tests__/` | Testes unitários e de componentes |
 | `.env.example` | Exemplo das variáveis de ambiente |
 | `index.html` | HTML principal e carregamento do Google Identity Services |
@@ -84,7 +90,7 @@ VITE_GOOGLE_CLIENT_ID=COLOCAR_CLIENT_ID_GOOGLE
 
 Define o endereço da API .NET. Em desenvolvimento, utilizamos `http://localhost:5187/api`.
 
-Se a variável não estiver configurada, o Axios utiliza `/api` como endereço base. Nesse caso, é necessário configurar um proxy ou servir a API no mesmo domínio.
+Se a variável não estiver configurada, o Axios utiliza `/api` como endereço base. Nesse caso, é necessário configurar um proxy ou servir a API no mesmo domínio. O serviço SignalR utiliza o mesmo endereço base, removendo o sufixo `/api` para aceder a `/hubs/rooms`. Se for usado um proxy, este também deve encaminhar `/hubs/rooms` e suportar WebSocket.
 
 ### VITE_GOOGLE_CLIENT_ID
 
@@ -122,10 +128,12 @@ Para a autenticação Google funcionar:
 |---|---|---|
 | `/login` | Login com email/password ou Google | Público |
 | `/register` | Registo com email/password ou Google | Público |
-| `/` | Página inicial provisória e modal da US09 | Autenticado |
+| `/` | Página inicial pública do Hermes | Público |
+| `/MyRooms` | Listagem e gestão de salas e modal da US09 | Autenticado |
+| `/app` | Página provisória de entrada numa sala | Autenticado |
 | `/test` | Página de testes do Design System | Público, durante o desenvolvimento |
 
-Se um utilizador sem sessão tentar aceder à página inicial, será redirecionado para `/login`. Se um utilizador autenticado tentar abrir `/login` ou `/register`, será redirecionado para `/`.
+Se um utilizador sem sessão tentar aceder a uma rota privada, será redirecionado para `/login`. Se um utilizador autenticado tentar abrir `/login` ou `/register`, será redirecionado para `/MyRooms`.
 
 ### Endpoints utilizados
 
@@ -157,7 +165,7 @@ Em caso de sucesso, o backend devolve uma resposta semelhante a esta:
 }
 ```
 
-O exemplo é ilustrativo. Os dados do utilizador e o JWT são guardados na store do Pinia; o JWT é também colocado no `sessionStorage`. Depois da autenticação, o utilizador é redirecionado para `/`.
+O exemplo é ilustrativo. Os dados do utilizador e o JWT são guardados na store do Pinia; o JWT é também colocado no `sessionStorage`. Depois da autenticação, o utilizador é redirecionado para `/MyRooms`.
 
 ### Autenticação com Google
 
@@ -210,7 +218,7 @@ Em caso de falha temporária de rede, o token é mantido, mas as rotas privadas 
 
 ### Logout
 
-O Logout está disponível na página inicial provisória (`HomeView.vue`). Ao terminar sessão, a store limpa o JWT e os dados do utilizador, remove o token do `sessionStorage` e redireciona para `/login`.
+O Logout está disponível na interface autenticada. Ao terminar sessão, a store limpa o JWT e os dados do utilizador, remove o token do `sessionStorage` e a interface redireciona para `/login`. O observador em `main.ts` encerra a ligação SignalR e limpa os grupos e subscrições quando o JWT anterior é removido ou substituído.
 
 O endpoint `/api/auth/logout` existe no backend, mas a implementação atual do frontend termina a sessão localmente. O JWT não é revogado no servidor.
 
@@ -218,7 +226,7 @@ O endpoint `/api/auth/logout` existe no backend, mas a implementação atual do 
 
 ### Funcionalidades implementadas
 
-Na página inicial, o botão **Entrar numa sala** abre o componente `JoinRoomModal.vue`, que reutiliza `BaseModal`, `BaseInput` e `BaseButton`.
+Na interface autenticada, o botão **Entrar numa sala** abre o componente `JoinRoomModal.vue`, que reutiliza `BaseModal`, `BaseInput` e `BaseButton`.
 
 O formulário permite:
 
@@ -277,7 +285,72 @@ O dono não pode entrar na própria sala como participante e apenas é possível
 
 Após uma entrada bem-sucedida, a `HomeView.vue` apresenta uma **confirmação temporária** com o código da sala e a opção de anonimato devolvida pelo servidor. A navegação para o espaço de participação será implementada numa etapa posterior.
 
-**Fora do âmbito desta tarefa:** criação de salas pela interface, dashboard da sessão, listagem de salas participadas e arquivo. O endpoint `GET /api/sessions` disponível no backend lista atualmente as salas de que o utilizador é dono.
+O endpoint `GET /api/sessions` lista atualmente as salas de que o utilizador é dono. A criação e gestão básica de salas já estão disponíveis em My Rooms. O dashboard da sessão, a listagem de salas participadas e as operações de arquivo continuam pendentes.
+
+## Comunicação em tempo real — SignalR (Tarefa 12)
+
+O serviço `src/services/signalRService.ts` centraliza a comunicação em tempo real com o Hub autenticado `/hubs/rooms` do backend. Em desenvolvimento, o endereço é `http://localhost:5187/hubs/rooms`.
+
+### Funcionalidades implementadas
+
+- Autenticação através do JWT existente na store de autenticação.
+- Gestão centralizada da ligação e execução sequencial das operações.
+- Entrada e saída dos grupos das salas através de `JoinRoom` e `LeaveRoom`.
+- Subscrição e cancelamento de subscrições do evento `SessionEnded`.
+- Saída automática do grupo quando é recebido o evento `SessionEnded`.
+- Reconexão automática e recuperação dos grupos anteriormente associados.
+- Notificação do resultado da recuperação para permitir ressincronização por REST.
+- Encerramento automático da ligação no Logout ou substituição do JWT anterior.
+- Registo de avisos e erros, sem os logs informativos da ligação que podem apresentar o JWT.
+
+### Interface do serviço
+
+| Função | Descrição |
+|---|---|
+| `connect()` | Estabelece a ligação autenticada |
+| `disconnect()` | Encerra a ligação e limpa grupos e subscrições |
+| `joinRoomGroup(code)` | Liga, se necessário, e entra no grupo da sala |
+| `leaveRoomGroup(code)` | Sai do grupo da sala |
+| `onSessionEnded(handler)` | Subscreve o encerramento de uma sessão e devolve uma função de cancelamento |
+| `onRoomRecovery(handler)` | Notifica o sucesso ou a falha da recuperação de um grupo e devolve uma função de cancelamento |
+| `getConnectionState()` | Devolve o estado atual da ligação |
+
+A entrada no grupo SignalR não substitui a entrada na sessão por REST. O aluno deve primeiro entrar na sessão ativa através de `joinRoom(code, anonymous)`. O backend verifica se o utilizador é dono da sala ou participante da sessão ativa antes de autorizar a entrada no grupo.
+
+### Reconexão e ressincronização
+
+Quando a ligação é interrompida, o serviço tenta reconectar-se e voltar a entrar nos grupos anteriores. O evento de recuperação indica o resultado através de `code`, `recovered` e, em caso de falha, `error`.
+
+Os componentes deverão utilizar essa notificação para consultar a API REST e atualizar o estado apresentado. A recuperação do grupo não garante a receção de eventos enviados durante a interrupção. Se as tentativas automáticas se esgotarem, `connect()` permite tentar recuperar a ligação manualmente.
+
+A ressincronização completa dos dados ainda não está integrada nos dashboards. O professor pode consultar as suas salas através de `getMyRooms()`, mas a ressincronização completa do aluno depende de novos endpoints REST.
+
+### Teste manual
+
+Com o Docker, backend e frontend em execução, iniciar sessão e utilizar uma sala existente. No caso de um aluno, entrar primeiro na sessão ativa através da interface.
+
+Na consola do navegador (F12), após atualizar a página:
+
+```javascript
+const sr = await import('/src/services/signalRService.ts')
+const unsubscribeEnded = sr.onSessionEnded(event => console.log('SessionEnded:', event))
+const unsubscribeRecovery = sr.onRoomRecovery(event => console.log('Recovery:', event))
+await sr.joinRoomGroup('CODIGO_DA_SALA')
+sr.getConnectionState()
+```
+
+Substituir `CODIGO_DA_SALA` pelo código real. A ligação deverá apresentar `Connected`.
+
+Para testar a reconexão, parar e reiniciar apenas o backend, sem atualizar a página. Confirmar a recuperação do grupo (`recovered: true`) e o estado `Connected`. Para testar o encerramento da sessão, utilizar uma segunda conta e terminar a sessão no professor; o aluno deverá receber `SessionEnded`. Ao fazer Logout, o estado deverá passar para `Disconnected`.
+
+Se o Vite tiver recarregado o serviço por HMR, reiniciar o frontend e atualizar a página antes dos testes, para evitar importar pela consola uma instância diferente da utilizada pela aplicação. Não partilhar logs de rede que contenham JWT.
+
+### Integração futura
+
+- Integrar o serviço nos dashboards do professor e do aluno, cancelando subscrições e saindo dos grupos quando necessário.
+- Integrar os eventos `QuestionChanged` e `QuestionRemoved` quando estiverem disponíveis.
+- Completar a ressincronização dos dados através dos endpoints REST.
+- Rever com a equipa as permissões e a associação dos participantes aos grupos entre sessões consecutivas.
 
 ## Segurança
 
@@ -306,16 +379,23 @@ Foram confirmados os seguintes comportamentos:
 - Validação do código e da escolha de identidade no modal.
 - Entrada numa sala ativa com uma conta diferente da conta do dono.
 - Correção do deslocamento vertical do modal em ecrãs de altura reduzida.
+- Ligação WebSocket autenticada e entrada num grupo SignalR.
+- Rejeição da entrada num grupo de uma sala inexistente.
+- Receção do evento `SessionEnded` na conta do aluno.
+- Reconexão automática e recuperação do grupo do professor após reiniciar o backend.
+- Desconexão automática no Logout e rejeição de uma nova entrada num grupo sem autenticação.
 
 ### Testes automáticos
 
-O frontend utiliza Vitest e Vue Test Utils. Na última execução, **17 testes passaram em 3 ficheiros**:
+O frontend utiliza Vitest e Vue Test Utils. Na última execução, **32 testes passaram em 4 ficheiros**:
 
 - `App.spec.ts` — 1 teste do componente principal (`RouterView`).
 - `auth.spec.ts` — 5 testes da store de autenticação: guardar sessão, Logout, recuperar sessão válida, rejeitar JWT inválido (`401`) e manter o token perante falha temporária de rede.
 - `roomJoin.spec.ts` — 11 testes da US09: código inválido, escolha obrigatória, envio dos dados, respeito pela escolha devolvida, erros HTTP (`400`, `401`, `403`, `404`, `409`), prevenção de submissões duplicadas e fecho do modal.
 
-Os testes simulam as respostas da API, pelo que não necessitam do backend nem do Docker. O fluxo real de entrada em sala foi também verificado manualmente com o backend e a base de dados em execução.
+- `signalR.spec.ts` — 15 testes do serviço SignalR: autenticação, gestão da ligação e dos grupos, subscrições, reconexão, recuperação e limpeza de recursos.
+
+Os testes simulam as respostas da API e a ligação SignalR, pelo que não necessitam do backend nem do Docker. O fluxo real de entrada em sala foi também verificado manualmente com o backend e a base de dados em execução.
 
 ### Comandos de verificação
 
@@ -329,15 +409,17 @@ npm run test:unit -- --run
 npm run build
 ```
 
-Na última validação, os **17 testes**, o **type-check** e o **build** passaram. Antes de abrir o PR, todos os comandos de verificação, incluindo Oxlint e ESLint, devem terminar sem erros.
+Na validação da Tarefa 12, os **32 testes**, o **type-check** e o **build** passaram. Oxlint e ESLint também passaram nos três ficheiros TypeScript alterados (`signalRService.ts`, `main.ts` e `signalR.spec.ts`). Os comandos de lint global acima continuam a ser úteis para verificar o restante projeto.
 
 ## Funcionalidades ainda por melhorar
 
 - Substituir a página inicial provisória pelo dashboard definitivo.
-- Implementar as funcionalidades de criação e gestão de salas na interface.
-- Definir com a equipa o conteúdo de **My Rooms** e dos **Arquivos**.
+- Completar a gestão de salas com as operações de arquivo, restauro e eliminação definitiva, quando os endpoints estiverem disponíveis.
+- Definir a listagem de salas participadas em **My Rooms**.
 - Criar o espaço de participação para onde o aluno avançará depois de entrar.
 - Integrar o Logout no menu do dashboard definitivo.
+- Integrar o SignalR nos dashboards e completar a ressincronização por REST.
+- Rever a inicialização repetida do Google Identity Services e a configuração das origens autorizadas.
 - Alargar os testes aos formulários de Login/Registo e aos Navigation Guards.
 - Melhorar a apresentação de erros quando o backend está indisponível.
 - Rever o armazenamento e a renovação dos tokens antes de produção.
@@ -350,9 +432,10 @@ Na última validação, os **17 testes**, o **type-check** e o **build** passara
 - A autenticação com email/password e Google está integrada com a API .NET.
 - Para executar o frontend, configurar primeiro o ficheiro `.env` e iniciar o backend.
 - O Google Client ID deve corresponder ao utilizado pelo backend.
-- A página inicial é provisória; inclui o botão de entrada numa sala, feedback de sucesso e Logout.
+- A página inicial é pública; My Rooms disponibiliza a gestão de salas, o modal de entrada e o Logout.
 - As novas páginas privadas devem utilizar `meta: { requiresAuth: true }` no Vue Router.
 - Os pedidos à API devem utilizar o cliente Axios de `src/services/api.ts`.
+- A comunicação em tempo real deve reutilizar `src/services/signalRService.ts`, sem criar novas ligações independentes nos componentes.
 - O backend continua responsável pela validação dos JWT e pelas permissões de acesso.
 - O endpoint de entrada numa sala recebe `{ anonymous: boolean }` e devolve a escolha guardada.
 - Novas funcionalidades devem reutilizar os componentes existentes sempre que possível.

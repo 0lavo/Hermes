@@ -1,0 +1,326 @@
+import {
+  HubConnectionBuilder,
+  HubConnectionState,
+  LogLevel,
+  type HubConnection,
+} from '@microsoft/signalr'
+
+import { api } from './api'
+import { useAuthStore } from '@/stores/auth'
+
+export interface SessionEndedEvent {
+  code: string
+}
+
+type SessionEndedHandler = (event: SessionEndedEvent) => void
+
+export type RoomRecoveryEvent =
+  | { code: string; recovered: true }
+  | { code: string; recovered: false; error: unknown }
+
+type RoomRecoveryHandler = (
+  event: RoomRecoveryEvent,
+) => void | Promise<void>
+
+let connection: HubConnection | null = null
+let pendingOperation: Promise<void> = Promise.resolve()
+
+const joinedRooms = new Set<string>()
+const sessionEndedHandlers = new Set<SessionEndedHandler>()
+const roomRecoveryHandlers = new Set<RoomRecoveryHandler>()
+
+let needsRecovery = false
+let recoveryVersion = 0
+let sessionVersion = 0
+
+// Obtém o endereço do Hub.
+function getHubUrl(): string {
+  const apiBaseUrl = api.defaults.baseURL ?? '/api'
+
+  const backendUrl = apiBaseUrl
+    .replace(/\/+$/, '')
+    .replace(/\/api$/, '')
+
+  return `${backendUrl}/hubs/rooms`
+}
+
+// Configura a ligação SignalR.
+function createRoomConnection(): HubConnection {
+  const auth = useAuthStore()
+  const token = auth.token
+
+  const current = new HubConnectionBuilder()
+    .withUrl(getHubUrl(), {
+      accessTokenFactory: () =>
+        auth.token === token ? (auth.token ?? '') : '',
+    })
+    .withAutomaticReconnect()
+    .configureLogging(LogLevel.Warning)
+    .build()
+
+  current.onreconnecting(() => {
+    if (connection !== current) return
+
+    needsRecovery = true
+    recoveryVersion++
+  })
+
+  current.onreconnected(() => {
+    if (connection !== current) return
+
+    void enqueueOperation(async () => {
+      if (connection !== current) return
+
+      await restoreRoomGroups(current)
+    }).catch(() => {
+      console.error('Erro ao recuperar os grupos SignalR.')
+    })
+  })
+
+  current.onclose(() => {
+    if (connection !== current) return
+
+    needsRecovery = true
+    recoveryVersion++
+  })
+
+  current.on('SessionEnded', (event: SessionEndedEvent) => {
+    if (connection !== current) return
+
+    void enqueueOperation(async () => {
+      if (connection !== current) return
+
+      await leaveGroup(event.code)
+    }).catch(() => {
+      console.error('Erro ao sair do grupo SignalR.')
+    })
+  })
+
+  for (const handler of sessionEndedHandlers) {
+    current.on('SessionEnded', handler)
+  }
+
+  return current
+}
+
+// Executa as operações sequencialmente.
+function enqueueOperation(
+  operation: () => Promise<void>,
+): Promise<void> {
+  const version = sessionVersion
+
+  const result = pendingOperation.then(() => {
+    if (version !== sessionVersion) {
+      throw new Error('A sessão foi alterada.')
+    }
+
+    return operation()
+  })
+
+  pendingOperation = result.catch(() => undefined)
+
+  return result
+}
+
+// Garante uma ligação ativa.
+async function ensureConnected(): Promise<HubConnection> {
+  const auth = useAuthStore()
+
+  if (!auth.isAuthenticated) {
+    throw new Error('É necessário estar autenticado.')
+  }
+
+  const current = (connection ??= createRoomConnection())
+
+  if (current.state === HubConnectionState.Disconnected) {
+    await current.start()
+  } else if (current.state !== HubConnectionState.Connected) {
+    throw new Error('A ligação SignalR está em transição.')
+  }
+
+  await restoreRoomGroups(current)
+
+  if (
+    connection !== current ||
+    current.state !== HubConnectionState.Connected ||
+    !auth.isAuthenticated
+  ) {
+    throw new Error('A ligação SignalR deixou de estar disponível.')
+  }
+
+  return current
+}
+
+// Estabelece a ligação ao servidor.
+export function connect(): Promise<void> {
+  return enqueueOperation(async () => {
+    await ensureConnected()
+  })
+}
+
+// Encerra a ligação e limpa os recursos.
+export function disconnect(): Promise<void> {
+  sessionVersion++
+  recoveryVersion++
+  needsRecovery = false
+
+  joinedRooms.clear()
+  sessionEndedHandlers.clear()
+  roomRecoveryHandlers.clear()
+
+  const current = connection
+  connection = null
+
+  current?.off('SessionEnded')
+
+  const stopping = current?.stop() ?? Promise.resolve()
+
+  const result = Promise.all([
+    pendingOperation,
+    stopping,
+  ]).then(() => undefined)
+
+  pendingOperation = result.catch(() => undefined)
+
+  return result
+}
+
+// Entra no grupo de uma sala.
+export function joinRoomGroup(code: string): Promise<void> {
+  return enqueueOperation(async () => {
+    const normalizedCode = code.trim()
+
+    const current = await ensureConnected()
+
+    await current.invoke('JoinRoom', normalizedCode)
+
+    if (
+      connection !== current ||
+      current.state !== HubConnectionState.Connected
+    ) {
+      throw new Error('A ligação SignalR deixou de estar disponível.')
+    }
+
+    joinedRooms.add(normalizedCode)
+  })
+}
+
+// Remove a associação a um grupo.
+async function leaveGroup(code: string): Promise<void> {
+  const normalizedCode = code.trim()
+
+  joinedRooms.delete(normalizedCode)
+
+  if (connection?.state === HubConnectionState.Connected) {
+    await connection.invoke('LeaveRoom', normalizedCode)
+  }
+}
+
+// Agenda a saída de um grupo.
+export function leaveRoomGroup(code: string): Promise<void> {
+  return enqueueOperation(() => leaveGroup(code))
+}
+
+// Subscreve o encerramento de sessões.
+export function onSessionEnded(
+  handler: SessionEndedHandler,
+): () => void {
+  const version = sessionVersion
+
+  if (!sessionEndedHandlers.has(handler)) {
+    sessionEndedHandlers.add(handler)
+    connection?.on('SessionEnded', handler)
+  }
+
+  return () => {
+    if (version !== sessionVersion) return
+
+    sessionEndedHandlers.delete(handler)
+    connection?.off('SessionEnded', handler)
+  }
+}
+
+// Notifica os subscritores da recuperação.
+function notifyRoomRecovery(event: RoomRecoveryEvent): void {
+  const version = recoveryVersion
+
+  for (const handler of roomRecoveryHandlers) {
+    void Promise.resolve()
+      .then(() => {
+        if (
+          recoveryVersion === version &&
+          roomRecoveryHandlers.has(handler)
+        ) {
+          return handler(event)
+        }
+      })
+      .catch(() => {
+        console.error('Erro ao ressincronizar a sala.')
+      })
+  }
+}
+
+// Recupera os grupos após uma reconexão.
+async function restoreRoomGroups(
+  current: HubConnection,
+): Promise<void> {
+  if (!needsRecovery) return
+
+  const version = recoveryVersion
+
+  // Confirma se a recuperação continua válida.
+  const canRecover = () =>
+    connection === current &&
+    current.state === HubConnectionState.Connected &&
+    recoveryVersion === version &&
+    useAuthStore().isAuthenticated
+
+  for (const code of joinedRooms) {
+    if (!canRecover()) return
+
+    try {
+      await current.invoke('JoinRoom', code)
+
+      if (!canRecover()) return
+
+      notifyRoomRecovery({
+        code,
+        recovered: true,
+      })
+    } catch (error) {
+      if (!canRecover()) return
+
+      joinedRooms.delete(code)
+
+      notifyRoomRecovery({
+        code,
+        recovered: false,
+        error,
+      })
+    }
+  }
+
+  if (canRecover()) {
+    needsRecovery = false
+  }
+}
+
+// Subscreve os resultados da recuperação.
+export function onRoomRecovery(
+  handler: RoomRecoveryHandler,
+): () => void {
+  const version = sessionVersion
+
+  roomRecoveryHandlers.add(handler)
+
+  return () => {
+    if (version !== sessionVersion) return
+
+    roomRecoveryHandlers.delete(handler)
+  }
+}
+
+// Obtém o estado atual da ligação.
+export function getConnectionState(): HubConnectionState {
+  return connection?.state ?? HubConnectionState.Disconnected
+}
