@@ -1,6 +1,7 @@
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Entities;
+using Hermes.Api.Hubs;
 using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,11 +17,13 @@ public class VotesController : ControllerBase
 {
     private readonly HermesDbContext _db;
     private readonly IRoomAccessService _access;
+    private readonly IRoomNotifier _notifier;
 
-    public VotesController(HermesDbContext db, IRoomAccessService access)
+    public VotesController(HermesDbContext db, IRoomAccessService access, IRoomNotifier notifier)
     {
         _db = db;
         _access = access;
+        _notifier = notifier;
     }
 
     // Dá o teu voto à dúvida (RF13). Votar outra vez não faz nada: devolve a contagem atual.
@@ -61,6 +64,11 @@ public class VotesController : ControllerBase
         }
 
         var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
+        if (!alreadyVoted)
+        {
+            await _notifier.QuestionChangedAsync(question!.Session.Room.Code, ToDto(question, votes));
+        }
+
         return Ok(new VoteResponse(id, votes));
     }
 
@@ -102,14 +110,38 @@ public class VotesController : ControllerBase
             await _db.SaveChangesAsync();
         }
 
+        if (vote is not null)
+        {
+            var roomCode = question!.Session.Room.Code;
+            if (removed)
+            {
+                await _notifier.QuestionRemovedAsync(roomCode, id);
+            }
+            else
+            {
+                await _notifier.QuestionChangedAsync(roomCode, ToDto(question, votes));
+            }
+        }
+
         return Ok(new UnvoteResponse(id, votes, removed));
     }
+
+    // O mesmo payload que a API devolve e que o hub envia (QuestionChanged): igual para todos os clientes.
+    private static QuestionDto ToDto(Question q, int votes) => new(
+        q.Id,
+        q.Text,
+        q.Status.ToString().ToLowerInvariant(),
+        votes,
+        q.IsAnonymous ? null : q.Author.User.Name,
+        q.CreatedAt,
+        q.AnsweredAt);
 
     // Carrega a dúvida e valida que o utilizador é participante da sessão ativa a que ela pertence.
     private async Task<(Question? Question, Participant? Participant, IActionResult? Error)> LoadAsync(int id, int userId)
     {
         var question = await _db.Questions
             .Include(q => q.Session).ThenInclude(s => s.Room)
+            .Include(q => q.Author).ThenInclude(p => p.User)
             .FirstOrDefaultAsync(q => q.Id == id);
 
         if (question is null || question.Status == QuestionStatus.Removed)

@@ -1,6 +1,7 @@
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Entities;
+using Hermes.Api.Hubs;
 using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -15,11 +16,13 @@ public class QuestionsController : ControllerBase
 {
     private readonly HermesDbContext _db;
     private readonly IRoomAccessService _access;
+    private readonly IRoomNotifier _notifier;
 
-    public QuestionsController(HermesDbContext db, IRoomAccessService access)
+    public QuestionsController(HermesDbContext db, IRoomAccessService access, IRoomNotifier notifier)
     {
         _db = db;
         _access = access;
+        _notifier = notifier;
     }
 
     // Um aluno que entrou na sessão ativa submete uma dúvida. O autor conta como o 1.º voto (RF14)
@@ -67,6 +70,8 @@ public class QuestionsController : ControllerBase
             question.IsAnonymous ? null : authorName,
             question.CreatedAt,
             question.AnsweredAt);
+
+        await _notifier.QuestionChangedAsync(code.Trim(), dto);
 
         return StatusCode(StatusCodes.Status201Created, dto);
     }
