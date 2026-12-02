@@ -8,6 +8,7 @@ import RegisterView from '../views/RegisterView.vue'
 import MyRooms from '../views/MyRooms.vue'
 import SessionEndedView from '../views/SessionEndedView.vue'
 import StudentRoomView from '../views/StudentRoomView.vue'
+import TeacherDashboardView from '../views/TeacherDashboardView.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const StudentRoomRoute = defineComponent({
@@ -25,6 +26,13 @@ const StudentRoomRoute = defineComponent({
 })
 
 const history = createWebHistory(import.meta.env.BASE_URL)
+
+const TeacherDashboardRoute = defineComponent({
+  props: { code: { type: String, required: true } },
+  setup(props) {
+    return () => h(TeacherDashboardView, { code: props.code, key: props.code })
+  },
+})
 
 const router = createRouter({
   history,
@@ -63,6 +71,13 @@ const router = createRouter({
       path: '/MyRooms',
       name: 'MyRooms',
       component: MyRooms,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/dashboard/:code',
+      name: 'teacher-dashboard',
+      component: TeacherDashboardRoute,
+      props: true,
       meta: { requiresAuth: true },
     },
     {

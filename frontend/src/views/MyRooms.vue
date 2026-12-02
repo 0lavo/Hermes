@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useRoomActivityStore } from '@/stores/roomActivity'
 import { useStudentRoomNavigation } from '@/composables/useStudentRoomNavigation'
 import {
   createRoom,
@@ -17,6 +18,7 @@ import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import JoinRoomModal from '@/components/rooms/JoinRoomModal.vue'
+import EndSessionModal from '@/components/rooms/EndSessionModal.vue'
 import HermesHeader from '@/components/ui/HermesHeader.vue'
 
 type DisplayRoomStatus = 'Live' | 'Ready' | 'Inactive' | 'Ended'
@@ -34,6 +36,7 @@ type RoomExtended = Omit<Room, 'status'> & {
 
 const router = useRouter()
 const authStore = useAuthStore()
+const { activityByCode, recordActivity } = useRoomActivityStore()
 const { enterStudentRoom } = useStudentRoomNavigation()
 
 const rooms = ref<RoomExtended[]>([])
@@ -45,8 +48,6 @@ const copiedKey = ref<string | null>(null)
 const roomFilter = ref<'all' | 'Live' | 'Ready'>('all')
 const roomPreviewLimit = 3
 const showAllRooms = ref(false)
-const latestStartedRoomKey = ref<string | null>(null)
-const confirmedStarts = new Map<string, number>()
 
 // Join room modal
 const isJoinOpen = ref(false)
@@ -108,17 +109,8 @@ function getRoomDateValue(room: RoomExtended): string {
   return Number.isNaN(date.getTime()) ? '' : fromApi
 }
 
-function openInNewTab(path: string) {
-  const resolved = router.resolve(path)
-  const targetUrl = new URL(resolved.href, window.location.origin).toString()
-
-  const anchor = document.createElement('a')
-  anchor.href = targetUrl
-  anchor.target = '_blank'
-  anchor.rel = 'noopener noreferrer'
-  document.body.appendChild(anchor)
-  anchor.click()
-  document.body.removeChild(anchor)
+function openDashboard(code: string) {
+  return router.push({ name: 'teacher-dashboard', params: { code } })
 }
 
 function applyApiRooms(list: RoomExtended[]): RoomExtended[] {
@@ -147,12 +139,10 @@ const allActivePool = computed(() =>
   }),
 )
 
-function getRoomStartTime(room: RoomExtended): number {
-  const startedAt = [room.startedAt, room.started_at]
+function getRoomStartTime(room: RoomExtended): number | undefined {
+  return [room.startedAt, room.started_at]
     .map((value) => value ? Date.parse(value) : NaN)
     .find(Number.isFinite)
-
-  return startedAt ?? confirmedStarts.get(getRoomKey(room)) ?? 0
 }
 
 const activeRooms = computed(() => {
@@ -160,18 +150,15 @@ const activeRooms = computed(() => {
     (room) => roomFilter.value === 'all' || normalizeStatus(room.status) === roomFilter.value,
   )
 
-  const latestKey = latestStartedRoomKey.value
-
   return filtered.sort((a, b) => {
-    const aIsLatest = getRoomKey(a) === latestKey
-    const bIsLatest = getRoomKey(b) === latestKey
-    if (aIsLatest !== bIsLatest) return aIsLatest ? -1 : 1
+    const aActivity = activityByCode.get(a.code)
+    const bActivity = activityByCode.get(b.code)
+    const aTime = Math.max(aActivity?.timestamp ?? 0, getRoomStartTime(a) ?? 0)
+    const bTime = Math.max(bActivity?.timestamp ?? 0, getRoomStartTime(b) ?? 0)
 
-    const aIsLive = normalizeStatus(a.status) === 'Live'
-    const bIsLive = normalizeStatus(b.status) === 'Live'
-
-    if (aIsLive !== bIsLive) return aIsLive ? -1 : 1
-    return aIsLive ? getRoomStartTime(b) - getRoomStartTime(a) : 0
+    return bTime - aTime ||
+      (bActivity?.order ?? 0) - (aActivity?.order ?? 0) ||
+      Number(b.status === 'Live') - Number(a.status === 'Live')
   })
 })
 
@@ -327,14 +314,13 @@ async function confirmStartRoom() {
   try {
     const started = await startRoom(roomCode)
     const key = getRoomKey(target)
-    confirmedStarts.set(key, Date.now())
-    latestStartedRoomKey.value = key
+    recordActivity(roomCode, getRoomStartTime(started))
     rooms.value = [
       { ...target, startedAt: undefined, started_at: undefined, ...started, status: 'Live' },
       ...rooms.value.filter((room) => getRoomKey(room) !== key),
     ]
     roomToStart.value = null
-    openInNewTab(`/dashboard/${roomCode}`)
+    await openDashboard(roomCode)
   } catch {
     await loadRooms()
     errorMessage.value = 'Could not start room. Please try again.'
@@ -344,6 +330,7 @@ async function confirmStartRoom() {
 }
 
 function requestEndRoom(room: RoomExtended) {
+  errorMessage.value = ''
   roomToEnd.value = room
 }
 
@@ -360,7 +347,7 @@ async function confirmEndRoom() {
 
   try {
     await endRoom(target.code)
-    confirmedStarts.delete(getRoomKey(target))
+    recordActivity(target.code)
     target.status = 'Ready'
     roomToEnd.value = null
 
@@ -636,7 +623,7 @@ onMounted(() => {
                 type="button"
                 variant="primary"
                 block
-                @click="openInNewTab(`/dashboard/${room.code}`)"
+                @click="openDashboard(room.code)"
               >
                 Open live dashboard
               </BaseButton>
@@ -1007,7 +994,7 @@ onMounted(() => {
     >
       <p class="text-sm text-slate-600 dark:text-slate-300 mb-5">
         Are you sure you want to start
-        <strong class="text-slate-900 dark:text-white">{{ roomToStart?.name }}</strong> and open the live dashboard in a new tab?
+        <strong class="text-slate-900 dark:text-white">{{ roomToStart?.name }}</strong> and open the live dashboard?
       </p>
 
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3">
@@ -1096,35 +1083,15 @@ onMounted(() => {
     </BaseModal>
 
     <!-- End Room Confirmation Modal -->
-    <BaseModal
+    <EndSessionModal
       :open="roomToEnd !== null"
       title="End room"
+      :room-name="roomToEnd?.name"
+      :ending="isEnding"
+      :danger="false"
+      :error="errorMessage"
       @close="cancelEndRoom"
-    >
-      <p class="text-sm text-slate-600 dark:text-slate-300 mb-5">
-        Are you sure you want to end
-        <strong class="text-slate-900 dark:text-white">{{ roomToEnd?.name }}</strong>?
-      </p>
-
-      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3">
-        <BaseButton
-          type="button"
-          variant="secondary"
-          class="w-full sm:w-auto"
-          @click="cancelEndRoom"
-        >
-          Cancel
-        </BaseButton>
-        <BaseButton
-          type="button"
-          variant="primary"
-          class="w-full sm:w-auto"
-          :disabled="isEnding"
-          @click="confirmEndRoom"
-        >
-          {{ isEnding ? 'Ending...' : 'End room' }}
-        </BaseButton>
-      </div>
-    </BaseModal>
+      @confirm="confirmEndRoom"
+    />
   </main>
 </template>

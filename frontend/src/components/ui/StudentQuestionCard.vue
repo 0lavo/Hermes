@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import BaseBadge from './BaseBadge.vue'
 
 interface Props {
-  author: string
+  author?: string
+  readOnly?: boolean
   anonymous?: boolean
   question: string
   votes: number
@@ -17,6 +18,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   anonymous: false,
+  readOnly: false,
   votes: 0,
   votedByMe: false,
   voting: false,
@@ -57,8 +59,18 @@ function handleVote() {
            flex gap-5 items-start transition-all
            hover:border-slate-300 dark:hover:border-slate-600"
   >
+    <div
+      v-if="readOnly"
+      class="flex h-[68px] w-14 shrink-0 flex-col items-center justify-center rounded-xl
+             border border-slate-200 bg-slate-50 text-indigo-600
+             dark:border-slate-700 dark:bg-slate-900/80 dark:text-indigo-400"
+    >
+      <span class="text-lg font-bold tabular-nums">{{ votes }}</span>
+      <span class="text-xs">{{ votes === 1 ? 'vote' : 'votes' }}</span>
+    </div>
     <!-- Vote Button -->
     <button
+      v-else
       type="button"
       @click="handleVote"
       :aria-pressed="votedByMe"
@@ -118,7 +130,7 @@ function handleVote() {
     <div class="flex-1 min-w-0 flex flex-col gap-2">
 
       <!-- Author -->
-      <div class="flex flex-wrap items-center gap-2">
+      <div v-if="!readOnly" class="flex flex-wrap items-center gap-2">
         <span class="text-sm font-semibold text-slate-900 dark:text-white">
           {{ displayAuthor }}
         </span>
@@ -150,6 +162,8 @@ function handleVote() {
         <BaseBadge :variant="status">
           {{ statusText }}
         </BaseBadge>
+
+        <slot name="actions" />
       </div>
 
     </div>

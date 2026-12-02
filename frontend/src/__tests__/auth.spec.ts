@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { AxiosError } from 'axios'
 
+import router from '@/router'
 import { useAuthStore } from '@/stores/auth'
 import { getCurrentUser } from '@/services/authService'
 
@@ -53,18 +54,19 @@ describe('Store de autenticação', () => {
     expect(sessionStorage.getItem('hermes_token')).toBeNull()
   })
 
-  it('recupera uma sessão válida através da API', async () => {
+  it('recupera uma sessão válida ao carregar diretamente o dashboard', async () => {
     sessionStorage.setItem('hermes_token', 'token-guardado')
 
     const auth = useAuthStore()
 
     vi.mocked(getCurrentUser).mockResolvedValue(testUser)
 
-    await auth.restoreSession()
+    await router.push('/dashboard/482913')
 
     expect(getCurrentUser).toHaveBeenCalledOnce()
     expect(auth.user).toEqual(testUser)
     expect(auth.isAuthenticated).toBe(true)
+    expect(router.currentRoute.value.name).toBe('teacher-dashboard')
   })
 
   it('termina a sessão quando o backend devolve 401', async () => {
