@@ -177,12 +177,12 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 | Evento (servidor → cliente) | Payload | Quando |
 |---|---|---|
 | `SessionEnded` | `{ code }` | O dono encerra a sala |
-| `QuestionChanged` | dúvida: `{ id, text, status, votes, author, createdAt, answeredAt }` | Dúvida criada, votada, voto retirado ou respondida *(Tarefa 11)* |
-| `QuestionRemoved` | `{ id }` | A dúvida passa a removida *(Tarefa 11)* |
+| `QuestionChanged` | dúvida: `{ id, text, status, votes, author, createdAt, answeredAt }` | Dúvida criada, votada ou com o voto retirado (a respondida entra com a Tarefa 13) |
+| `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos e saiu da lista |
 
 - **Anonimato:** o `author` vem a `null` quando a dúvida é anónima, para todos, incluindo o professor. O servidor é que o esconde; o frontend só mostra o que recebe.
 - **Reconexão:** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e chamar o `JoinRoom` outra vez no `onreconnected`.
-- Os eventos das dúvidas ainda não são enviados: o formato acima é o combinado e entra com a Tarefa 11.
+- Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar e retirar o voto, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 
 ## Frontend
 
