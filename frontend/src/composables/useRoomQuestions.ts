@@ -19,12 +19,14 @@ export function useRoomQuestions(code: string) {
   const loadError = ref('')
   const loadStatus = ref<number | null>(null)
   const actionError = ref('')
+  const actionStatus = ref<number | null>(null)
 
   const votingIds = ref(new Set<number>())
 
   const controller = new AbortController()
   let requestVersion = 0
   let refreshInFlight: Promise<void> | null = null
+  let deferredChange = false
   let disposed = false
 
   // Ordenar por votos e, em caso de empate, por antiguidade.
@@ -77,7 +79,11 @@ export function useRoomQuestions(code: string) {
         if (version !== requestVersion) continue
 
         if (pending.status === 'fulfilled' && answered.status === 'fulfilled') {
-          questions.value = [...pending.value, ...answered.value]
+          const answeredIds = new Set(answered.value.map((question) => question.id))
+          questions.value = [
+            ...pending.value.filter((question) => !answeredIds.has(question.id)),
+            ...answered.value,
+          ]
           return
         }
 
@@ -95,8 +101,29 @@ export function useRoomQuestions(code: string) {
   }
 
   function resyncQuestions() {
+    deferredChange = false
     requestVersion++
     return refreshQuestions()
+  }
+
+  function questionsChanged() {
+    if (disposed) return
+    // A write can broadcast its event before returning the REST response.
+    if (!refreshInFlight && (isSubmitting.value || votingIds.value.size > 0)) {
+      deferredChange = true
+      return
+    }
+
+    void resyncQuestions()
+  }
+
+  async function handleActionFailure(error: unknown, message: string) {
+    if (disposed) return
+    const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
+    actionStatus.value = status
+    actionError.value = message
+
+    if (deferredChange || status === 404 || status === 409) await resyncQuestions()
   }
 
   // Submeter uma nova dúvida.
@@ -104,6 +131,7 @@ export function useRoomQuestions(code: string) {
     if (disposed || isSubmitting.value) return false
 
     actionError.value = ''
+    actionStatus.value = null
 
     const normalizedText = text.trim()
 
@@ -126,14 +154,12 @@ export function useRoomQuestions(code: string) {
       await resyncQuestions()
 
       return !disposed
-    } catch {
-      if (disposed) return false
-      actionError.value =
-        'Could not submit the question. Please try again.'
-
+    } catch (error) {
+      await handleActionFailure(error, 'Could not submit the question. Please try again.')
       return false
     } finally {
       isSubmitting.value = false
+      if (deferredChange) questionsChanged()
     }
   }
 
@@ -149,6 +175,7 @@ export function useRoomQuestions(code: string) {
 
     votingIds.value.add(id)
     actionError.value = ''
+    actionStatus.value = null
 
     try {
       if (question.votedByMe) {
@@ -157,12 +184,11 @@ export function useRoomQuestions(code: string) {
         await voteQuestion(id)
       }
       await resyncQuestions()
-    } catch {
-      if (disposed) return
-      actionError.value =
-        'Could not update your vote. Please try again.'
+    } catch (error) {
+      await handleActionFailure(error, 'Could not update your vote. Please try again.')
     } finally {
       votingIds.value.delete(id)
+      if (deferredChange) questionsChanged()
     }
   }
 
@@ -185,8 +211,10 @@ export function useRoomQuestions(code: string) {
     loadError,
     loadStatus,
     actionError,
+    actionStatus,
     refreshQuestions,
     resyncQuestions,
+    questionsChanged,
     submitQuestion,
     toggleVote,
     isVoting,

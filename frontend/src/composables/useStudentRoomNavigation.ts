@@ -3,11 +3,10 @@ import { useRouter } from 'vue-router'
 export function useStudentRoomNavigation() {
   const router = useRouter()
 
-  function enterStudentRoom({ code, anonymous }: { code: string; anonymous: boolean }) {
+  function enterStudentRoom({ code }: { code: string }) {
     return router.push({
       name: 'student-room',
       params: { code },
-      state: { studentRoomCode: code, studentRoomAnonymous: anonymous },
     })
   }
 

@@ -6,6 +6,7 @@ import {
 } from '@microsoft/signalr'
 
 import { api } from './api'
+import type { Question } from './questionService'
 import { useAuthStore } from '@/stores/auth'
 
 export interface SessionEndedEvent {
@@ -28,6 +29,7 @@ let pendingOperation: Promise<void> = Promise.resolve()
 const joinedRooms = new Set<string>()
 const sessionEndedHandlers = new Set<SessionEndedHandler>()
 const roomRecoveryHandlers = new Set<RoomRecoveryHandler>()
+const questionHandlers = new Set<() => void>()
 
 let needsRecovery = false
 let recoveryVersion = 0
@@ -100,6 +102,15 @@ function createRoomConnection(): HubConnection {
     current.on('SessionEnded', handler)
   }
 
+  // The backend sends these payloads to the room group without its code or votedByMe.
+  function notifyQuestionsChanged() {
+    if (connection !== current) return
+    for (const handler of questionHandlers) handler()
+  }
+
+  current.on('QuestionChanged', (_question: Question) => notifyQuestionsChanged())
+  current.on('QuestionRemoved', (_event: { id: number }) => notifyQuestionsChanged())
+
   return current
 }
 
@@ -167,11 +178,14 @@ export function disconnect(): Promise<void> {
   joinedRooms.clear()
   sessionEndedHandlers.clear()
   roomRecoveryHandlers.clear()
+  questionHandlers.clear()
 
   const current = connection
   connection = null
 
   current?.off('SessionEnded')
+  current?.off('QuestionChanged')
+  current?.off('QuestionRemoved')
 
   const stopping = current?.stop() ?? Promise.resolve()
 
@@ -191,6 +205,7 @@ export function joinRoomGroup(code: string): Promise<void> {
     const normalizedCode = code.trim()
 
     const current = await ensureConnected()
+    if (joinedRooms.has(normalizedCode)) return
 
     await current.invoke('JoinRoom', normalizedCode)
 
@@ -317,6 +332,15 @@ export function onRoomRecovery(
     if (version !== sessionVersion) return
 
     roomRecoveryHandlers.delete(handler)
+  }
+}
+
+export function onRoomQuestionsChanged(handler: () => void): () => void {
+  const version = sessionVersion
+  questionHandlers.add(handler)
+
+  return () => {
+    if (version === sessionVersion) questionHandlers.delete(handler)
   }
 }
 

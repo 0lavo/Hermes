@@ -3,15 +3,18 @@ import { flushPromises, mount } from '@vue/test-utils'
 import App from '@/App.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import router from '@/router'
-import { getMyRooms, startRoom, endRoom, joinRoom, type Room } from '@/services/roomService'
+import { getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type Room, type RoomDetails } from '@/services/roomService'
 import { getQuestions, type QuestionItem } from '@/services/questionService'
-import { joinRoomGroup, leaveRoomGroup, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
+import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
 
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ isAuthenticated: auth.authenticated, user: { name: 'Hermes User' } }),
+  useAuthStore: () => ({
+    isAuthenticated: auth.authenticated, user: { name: 'Hermes User' }, logout: auth.logout,
+  }),
 }))
 vi.mock('@/services/roomService', () => ({
   getMyRooms: vi.fn<typeof getMyRooms>(),
+  getRoomDetails: vi.fn<typeof getRoomDetails>(),
   startRoom: vi.fn<typeof startRoom>(),
   endRoom: vi.fn<typeof endRoom>(),
   joinRoom: vi.fn<typeof joinRoom>(),
@@ -23,14 +26,23 @@ vi.mock('@/services/signalRService', () => ({
   joinRoomGroup: vi.fn<typeof joinRoomGroup>(),
   leaveRoomGroup: vi.fn<typeof leaveRoomGroup>(),
   onRoomRecovery: vi.fn<typeof onRoomRecovery>(),
+  onRoomQuestionsChanged: vi.fn<typeof onRoomQuestionsChanged>(),
   onSessionEnded: vi.fn<typeof onSessionEnded>(),
 }))
 
-const auth = vi.hoisted(() => ({ authenticated: true }))
+const auth = vi.hoisted(() => ({
+  authenticated: true,
+  logout: vi.fn(),
+}))
 const stopEnded = vi.fn<() => void>()
 const stopRecovery = vi.fn<() => void>()
+const stopQuestions = vi.fn<() => void>()
 const code = '482913'
 const otherCode = '543210'
+
+function details(roomCode: string, anonymous = false): RoomDetails {
+  return { code: roomCode, name: 'Computer Science', status: 'active', ownerName: 'Teacher', anonymous }
+}
 
 function question(id: number, votes: number): QuestionItem {
   return {
@@ -52,12 +64,15 @@ describe('Student classroom navigation', () => {
   beforeEach(async () => {
     vi.resetAllMocks()
     auth.authenticated = true
+    auth.logout.mockImplementation(() => { auth.authenticated = false })
     vi.mocked(getMyRooms).mockResolvedValue([])
+    vi.mocked(getRoomDetails).mockImplementation(async (roomCode) => details(roomCode))
     vi.mocked(getQuestions).mockResolvedValue([])
     vi.mocked(joinRoomGroup).mockResolvedValue(undefined)
     vi.mocked(leaveRoomGroup).mockResolvedValue(undefined)
     vi.mocked(onSessionEnded).mockReturnValue(stopEnded)
     vi.mocked(onRoomRecovery).mockReturnValue(stopRecovery)
+    vi.mocked(onRoomQuestionsChanged).mockReturnValue(stopQuestions)
     await router.replace('/app')
     wrapper = mount(App, { global: { plugins: [router], stubs: { teleport: true, ThemeToggle: true } } })
   })
@@ -86,6 +101,7 @@ describe('Student classroom navigation', () => {
     'enters the confirmed classroom from %s',
     async (path) => {
       vi.mocked(joinRoom).mockResolvedValue({ anonymous: true })
+      vi.mocked(getRoomDetails).mockResolvedValueOnce(details(code, true))
       await router.push(path)
       await flushPromises()
       const label = path === '/app' ? 'Entrar numa sala'
@@ -98,6 +114,7 @@ describe('Student classroom navigation', () => {
 
       expect(joinRoom).toHaveBeenCalledWith(code, false)
       expect(router.currentRoute.value.name).toBe('student-room')
+      expect(wrapper.get('h1').text()).toBe('Computer Science')
       expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Anonymous')
       expect(joinRoomGroup).toHaveBeenCalledExactlyOnceWith(code)
     },
@@ -124,27 +141,30 @@ describe('Student classroom navigation', () => {
 
     expect(wrapper.get('textarea').element.value).toBe('')
     expect(wrapper.text()).not.toContain('Question 1')
-    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Unknown')
+    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Visible')
     expect(leaveRoomGroup).toHaveBeenCalledExactlyOnceWith(code)
     expect(joinRoomGroup).toHaveBeenLastCalledWith(otherCode)
     expect(stopEnded).toHaveBeenCalledOnce()
     expect(stopRecovery).toHaveBeenCalledOnce()
+    expect(stopQuestions).toHaveBeenCalledOnce()
   })
 
-  it('updates the displayed identity and room history from the server response', async () => {
-    await openRoom(code)
-    vi.mocked(joinRoom).mockResolvedValue({ anonymous: true })
+  it('recovers identity via GET and changes it from the explicit join response', async () => {
+    vi.mocked(getRoomDetails).mockResolvedValueOnce(details(code, true))
+    await openRoom(code, false)
+    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Anonymous')
+    expect(joinRoom).not.toHaveBeenCalled()
+    vi.mocked(joinRoom).mockResolvedValue({ anonymous: false })
     await button('Change').trigger('click')
     expect(wrapper.find('#join-room-code').exists()).toBe(false)
-    expect(wrapper.find('input[type="radio"]:checked').exists()).toBe(false)
+    expect(wrapper.findAll<HTMLInputElement>('input[type="radio"]')[1]!.element.checked).toBe(true)
     await wrapper.findAll('input[type="radio"]')[0]!.setValue()
     await wrapper.get('[role="dialog"] form').trigger('submit')
     await flushPromises()
 
     expect(joinRoom).toHaveBeenCalledExactlyOnceWith(code, false)
-    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Anonymous')
+    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Visible')
     expect(router.currentRoute.value.params.code).toBe(code)
-    expect(router.options.history.state.studentRoomAnonymous).toBe(true)
   })
 
   it('filters SignalR events, resyncs on recovery, and uses the automatic leave on ending', async () => {
@@ -159,6 +179,7 @@ describe('Student classroom navigation', () => {
     expect(router.currentRoute.value.name).toBe('student-room')
 
     await recovery({ code, recovered: true })
+    expect(getRoomDetails).toHaveBeenCalledTimes(2)
     expect(getQuestions).toHaveBeenCalledTimes(2)
     ended({ code })
     await flushPromises()
@@ -172,14 +193,75 @@ describe('Student classroom navigation', () => {
   it('only treats a failed recovery as ended after REST confirms it', async () => {
     await openRoom(code, false)
     const recovery = vi.mocked(onRoomRecovery).mock.calls[0]![0]
-    vi.mocked(joinRoom).mockRejectedValueOnce(new Error('Offline'))
+    vi.mocked(getRoomDetails).mockRejectedValueOnce(new Error('Offline'))
     await recovery({ code, recovered: false, error: new Error('Offline') })
     expect(router.currentRoute.value.name).toBe('student-room')
 
-    vi.mocked(joinRoom).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    vi.mocked(getRoomDetails).mockResolvedValueOnce({ ...details(code), status: 'ended' })
     await recovery({ code, recovered: false, error: new Error('Offline') })
-    expect(joinRoom).toHaveBeenLastCalledWith(code, false)
+    expect(joinRoom).not.toHaveBeenCalled()
     expect(router.currentRoute.value.name).toBe('session-ended')
+  })
+
+  it('recovers a failed hub group after confirming active participation by GET', async () => {
+    await openRoom(code)
+    const recovery = vi.mocked(onRoomRecovery).mock.calls[0]![0]
+    vi.mocked(getRoomDetails).mockImplementationOnce(async () => {
+      vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]()
+      return details(code, true)
+    })
+    vi.mocked(getQuestions).mockClear()
+
+    await recovery({ code, recovered: false, error: new Error('Hub error') })
+    await flushPromises()
+
+    expect(joinRoomGroup).toHaveBeenCalledTimes(2)
+    expect(joinRoom).not.toHaveBeenCalled()
+    expect(getQuestions).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Anonymous')
+  })
+
+  it('disallows opening the student view as the owner', async () => {
+    vi.mocked(getRoomDetails).mockResolvedValueOnce({ ...details(code), anonymous: null })
+    await openRoom(code)
+
+    expect(router.currentRoute.value.name).toBe('MyRooms')
+    expect(joinRoomGroup).not.toHaveBeenCalled()
+    expect(getQuestions).not.toHaveBeenCalled()
+  })
+
+  it('redirects when the session ends between the details and question reads', async () => {
+    vi.mocked(getQuestions).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    await openRoom(code)
+
+    expect(router.currentRoute.value.name).toBe('session-ended')
+    expect(leaveRoomGroup).toHaveBeenCalledExactlyOnceWith(code)
+    expect(joinRoom).not.toHaveBeenCalled()
+  })
+
+  it.each([[401, 'login'], [403, 'MyRooms'], [404, 'MyRooms']])(
+    'redirects an invalid classroom access (%s) without joining',
+    async (status, route) => {
+      vi.mocked(getRoomDetails).mockRejectedValueOnce({ isAxiosError: true, response: { status } })
+      await openRoom(code)
+      expect(router.currentRoute.value.name).toBe(route)
+      expect(joinRoomGroup).not.toHaveBeenCalled()
+      expect(joinRoom).not.toHaveBeenCalled()
+      expect(getQuestions).not.toHaveBeenCalled()
+    },
+  )
+
+  it('refreshes questions for a hub event and preserves the author from each question', async () => {
+    await openRoom(code)
+    const changed = vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]
+    vi.mocked(getQuestions).mockClear().mockImplementation(async (_, status) =>
+      status === 'pending' ? [question(1, 5), { ...question(2, 1), author: 'Named Student' }] : [],
+    )
+    changed()
+    await flushPromises()
+    expect(getQuestions).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Anonymous')
+    expect(wrapper.text()).toContain('Named Student')
   })
 
   it('shows three rooms and keeps the latest started room first after ending it', async () => {

@@ -41,7 +41,8 @@ describe('useRoomQuestions', () => {
     const first = state.refreshQuestions()
     expect(state.refreshQuestions()).toBe(first)
     expect(getQuestions).toHaveBeenCalledTimes(2)
-    expect(state.resyncQuestions()).toBe(first)
+    state.questionsChanged()
+    state.questionsChanged()
     complete([previousQuestion])
     await first
 
@@ -62,34 +63,45 @@ describe('useRoomQuestions', () => {
 
   it('votes and removes votes once per question, leaving answered questions unchanged', async () => {
     const answered: QuestionItem = { ...previousQuestion, id: 2, status: 'answered' }
-    let pending = previousQuestion
+    let pending = [previousQuestion]
     vi.mocked(getQuestions).mockImplementation(async (_, status) =>
-      status === 'answered' ? [answered] : [pending],
+      status === 'answered' ? [answered] : pending,
     )
     vi.mocked(voteQuestion).mockImplementation(async (id) => {
-      pending = { ...pending, votes: 1, votedByMe: true }
+      pending = [{ ...previousQuestion, votes: 1, votedByMe: true }]
       return { id, votes: 1 }
     })
     vi.mocked(unvoteQuestion).mockImplementation(async (id) => {
-      pending = previousQuestion
+      pending = []
       return { id, votes: 0, removed: true }
     })
 
     await state.refreshQuestions()
     await state.toggleVote(answered.id)
     expect(voteQuestion).not.toHaveBeenCalled()
-    const voting = state.toggleVote(pending.id)
-    expect(state.isVoting(pending.id)).toBe(true)
-    await state.toggleVote(pending.id)
+    const voting = state.toggleVote(previousQuestion.id)
+    expect(state.isVoting(previousQuestion.id)).toBe(true)
+    await state.toggleVote(previousQuestion.id)
     await voting
 
-    expect(voteQuestion).toHaveBeenCalledExactlyOnceWith(pending.id)
-    expect(state.pendingQuestions.value).toEqual([pending])
+    expect(voteQuestion).toHaveBeenCalledExactlyOnceWith(previousQuestion.id)
+    expect(state.pendingQuestions.value).toEqual(pending)
     expect(state.answeredQuestions.value).toEqual([answered])
-    await state.toggleVote(pending.id)
-    expect(unvoteQuestion).toHaveBeenCalledExactlyOnceWith(pending.id)
-    expect(state.isVoting(pending.id)).toBe(false)
-    expect(state.pendingQuestions.value).toEqual([previousQuestion])
+    await state.toggleVote(previousQuestion.id)
+    expect(unvoteQuestion).toHaveBeenCalledExactlyOnceWith(previousQuestion.id)
+    expect(state.isVoting(previousQuestion.id)).toBe(false)
+    expect(state.pendingQuestions.value).toEqual([])
+  })
+
+  it('coalesces a question event broadcast before the local write returns', async () => {
+    vi.mocked(createQuestion).mockImplementationOnce(async () => {
+      state.questionsChanged()
+      expect(getQuestions).not.toHaveBeenCalled()
+      return previousQuestion
+    })
+
+    expect(await state.submitQuestion('A new question')).toBe(true)
+    expect(getQuestions).toHaveBeenCalledTimes(2)
   })
 
   it('preserves the REST status when a read fails', async () => {
