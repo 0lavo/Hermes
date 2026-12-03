@@ -22,3 +22,8 @@ public class JoinRequest
 public record RoomDto(string Code, string Name, string Status, DateTime CreatedAt);
 
 public record JoinResponse(bool Anonymous);
+
+// Resposta de GET /api/sessions/{code}: o que a vista do aluno e o dashboard precisam para carregar
+// a sala e para a ressincronizar depois de uma reconexão. Anonymous é a escolha atual do aluno;
+// para o dono vem null, porque ele nunca é participante.
+public record RoomDetailsDto(string Code, string Name, string Status, string OwnerName, bool? Anonymous);
