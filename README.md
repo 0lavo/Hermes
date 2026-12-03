@@ -177,12 +177,13 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 | Evento (servidor → cliente) | Payload | Quando |
 |---|---|---|
 | `SessionEnded` | `{ code }` | O dono encerra a sala |
-| `QuestionChanged` | dúvida: `{ id, text, status, votes, author, createdAt, answeredAt }` | Dúvida criada, votada ou com o voto retirado (a respondida entra com a Tarefa 13) |
+| `QuestionChanged` | dúvida: `{ id, text, status, votes, author, createdAt, answeredAt }` | Dúvida criada, votada, com o voto retirado ou marcada como respondida (com `status: "answered"`, sai das pendentes e passa para as respondidas) |
 | `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos e saiu da lista |
 
 - **Anonimato:** o `author` vem a `null` quando a dúvida é anónima, para todos, incluindo o professor. O servidor é que o esconde; o frontend só mostra o que recebe.
-- **Reconexão:** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e chamar o `JoinRoom` outra vez no `onreconnected`.
-- Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar e retirar o voto, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
+- **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
+- Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
+- **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
 
 ## Frontend
 

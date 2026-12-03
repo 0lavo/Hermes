@@ -10,6 +10,14 @@ public class CreateQuestionRequest
     public string Text { get; set; } = string.Empty;
 }
 
+// Corpo de PATCH /api/questions/{id}/status. Por agora só se pode marcar como respondida (US06).
+public class UpdateQuestionStatusRequest
+{
+    [Required(ErrorMessage = "Indica o novo estado da dúvida.")]
+    [RegularExpression("answered", ErrorMessage = "O estado só pode ser answered.")]
+    public string Status { get; set; } = string.Empty;
+}
+
 // Uma dúvida como a API a devolve e como o hub a vai enviar (QuestionChanged). É igual para todos os
 // clientes da sala, por isso não tem "votedByMe" (esse campo é por utilizador).
 // Author vem a null quando a dúvida é anónima.
@@ -17,6 +25,9 @@ public record QuestionDto(int Id, string Text, string Status, int Votes, string?
 
 // Item de GET /api/sessions/{code}/questions: o QuestionDto mais "votedByMe".
 public record QuestionItemDto(int Id, string Text, string Status, int Votes, string? Author, DateTime CreatedAt, DateTime? AnsweredAt, bool VotedByMe);
+
+// Resposta de PATCH /api/questions/{id}/status: { id, status }, como no contrato.
+public record QuestionStatusResponse(int Id, string Status);
 
 // Respostas dos votos: POST devolve { id, votes }; DELETE acrescenta "removed"
 // (true quando a dúvida ficou sem votos e saiu da lista).

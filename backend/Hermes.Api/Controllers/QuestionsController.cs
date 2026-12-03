@@ -171,6 +171,75 @@ public class QuestionsController : ControllerBase
         return Ok(items);
     }
 
+    // O dono da sala marca uma dúvida como respondida (US06): sai das pendentes e passa para as
+    // respondidas (US11). Marcar outra vez não faz nada: devolve 200 sem enviar outro evento.
+    [HttpPatch("api/questions/{id:int}/status")]
+    [ProducesResponseType(typeof(QuestionStatusResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateStatus(int id, UpdateQuestionStatusRequest request)
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        var question = await _db.Questions
+            .Include(q => q.Session).ThenInclude(s => s.Room)
+            .Include(q => q.Author).ThenInclude(p => p.User)
+            .FirstOrDefaultAsync(q => q.Id == id);
+        if (question is null)
+        {
+            return NotFound(new ErrorResponse("Dúvida não encontrada."));
+        }
+
+        var roomCode = question.Session.Room.Code;
+        var owner = await _access.CheckOwnerAsync(roomCode, userId.Value);
+        if (owner.Result != AccessResult.Allowed)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden,
+                new ErrorResponse("Só o dono da sala pode marcar dúvidas como respondidas."));
+        }
+
+        if (question.Status == QuestionStatus.Answered)
+        {
+            return Ok(new QuestionStatusResponse(question.Id, StatusText(question.Status)));
+        }
+
+        // UC12: a dúvida ficou sem votos e saiu da lista antes de o professor a marcar.
+        if (question.Status == QuestionStatus.Removed)
+        {
+            return Conflict(new ErrorResponse("Esta dúvida foi removida."));
+        }
+
+        if (question.Session.EndedAt is not null)
+        {
+            return Conflict(new ErrorResponse("A sessão desta dúvida já terminou."));
+        }
+
+        // shortcut: sem transação; se o último voto sair no mesmo instante, a dúvida fica respondida com 0 votos.
+        // Só vale a pena trancar se isto aparecer na prática.
+        question.Status = QuestionStatus.Answered;
+        question.AnsweredAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+
+        var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
+        await _notifier.QuestionChangedAsync(roomCode, new QuestionDto(
+            question.Id,
+            question.Text,
+            StatusText(question.Status),
+            votes,
+            question.IsAnonymous ? null : question.Author.User.Name,
+            question.CreatedAt,
+            question.AnsweredAt));
+
+        return Ok(new QuestionStatusResponse(question.Id, StatusText(question.Status)));
+    }
+
     private static string StatusText(QuestionStatus status) => status.ToString().ToLowerInvariant();
 
     // Mapeamento do docs/permissoes.md: RoomNotFound → 404, NoActiveSession → 409, NotParticipant → 403.

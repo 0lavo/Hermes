@@ -83,6 +83,58 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
         Assert.Equal(question.Id, payload.Id);
     }
 
+    [Fact]
+    public async Task UpdateStatus_AvisaASalaComStatusAnswered()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code);
+        var question = await author.CreateQuestionAsync(room.Code, "Já foi respondida?");
+
+        await using var hub = await ConnectAsync(author, room.Code);
+        var received = new TaskCompletionSource<QuestionDto>();
+        hub.On<QuestionDto>("QuestionChanged", q => received.TrySetResult(q));
+
+        (await owner.PatchAsJsonAsync($"/api/questions/{question.Id}/status", new { status = "answered" }))
+            .EnsureSuccessStatusCode();
+
+        var changed = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(question.Id, changed.Id);
+        Assert.Equal("answered", changed.Status);
+        Assert.NotNull(changed.AnsweredAt);
+    }
+
+    // RNF17: depois de uma quebra, a ligação nova tem outro id e o servidor já não a tem no grupo da sala.
+    // Só volta a receber eventos quando o cliente chama o JoinRoom outra vez (o front faz isto ao reconectar).
+    [Fact]
+    public async Task Reconectar_SoVoltaAReceberEventosDepoisDoJoinRoom()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code);
+
+        await using var hub = await ConnectAsync(owner, room.Code);
+        var texts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var afterRejoin = new TaskCompletionSource();
+        hub.On<QuestionDto>("QuestionChanged", q =>
+        {
+            texts.Enqueue(q.Text);
+            if (q.Text == "Depois") afterRejoin.TrySetResult();
+        });
+
+        await hub.StopAsync();
+        await hub.StartAsync();
+        await author.CreateQuestionAsync(room.Code, "Antes");
+
+        await hub.InvokeAsync("JoinRoom", room.Code);
+        await author.CreateQuestionAsync(room.Code, "Depois");
+
+        await afterRejoin.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.DoesNotContain("Antes", texts);
+    }
+
     private sealed record RemovedPayload(int Id);
 
     // Liga ao hub como o utilizador e entra no grupo da sala (o servidor de testes não tem WebSockets: long polling).
