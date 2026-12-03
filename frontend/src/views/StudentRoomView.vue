@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 
 import JoinRoomModal from '@/components/rooms/JoinRoomModal.vue'
+import RoomHeader from '@/components/rooms/RoomHeader.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import HermesHeader from '@/components/ui/HermesHeader.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -11,168 +12,189 @@ import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 
 import { QUESTION_MAX_LENGTH, useRoomQuestions } from '@/composables/useRoomQuestions'
-import { joinRoom } from '@/services/roomService'
+import { getRoomDetails, type RoomDetails } from '@/services/roomService'
 import {
   joinRoomGroup,
   leaveRoomGroup,
+  onRoomQuestionsChanged,
   onRoomRecovery,
   onSessionEnded,
 } from '@/services/signalRService'
+import { useAuthStore } from '@/stores/auth'
 
-const props = withDefaults(
-  defineProps<{
-    code: string
-    roomName?: string
-    anonymous?: boolean | null
-  }>(),
-  {
-    roomName: '',
-    anonymous: null,
-  },
-)
-
+const { code } = defineProps<{ code: string }>()
 const router = useRouter()
+const auth = useAuthStore()
 const draft = ref('')
-const code = props.code
-const currentAnonymous = ref(props.anonymous)
+const room = ref<RoomDetails | null>(null)
+const roomError = ref('')
 const isIdentityOpen = ref(false)
 const isChangingIdentity = ref(false)
 const checkingSession = ref(false)
-let recoveryDeferred = false
-let groupJoinDeferred = false
+const detailsController = new AbortController()
 let disposed = false
+let leaving = false
+let groupRequested = false
 let sessionEndedByHub = false
-let openingEndedView = false
-let stopSessionEnded: (() => void) | undefined
-let stopRoomRecovery: (() => void) | undefined
+let identityVersion = 0
+let questionChangeDuringSync = false
+let syncInFlight: Promise<void> | undefined
+const unsubscribe: (() => void)[] = []
 
 const {
   sortedQuestions,
   isLoading,
   isSubmitting,
   loadError,
+  loadStatus,
   actionError,
+  actionStatus,
   refreshQuestions,
   resyncQuestions,
+  questionsChanged,
   submitQuestion,
   toggleVote,
   isVoting,
-} = useRoomQuestions(props.code)
+} = useRoomQuestions(code)
+
+function isCurrentRoom() {
+  const route = router.currentRoute.value
+  return !disposed && !leaving && route.name === 'student-room' && route.params.code === code
+}
+
+async function redirect(name: 'login' | 'MyRooms' | 'session-ended') {
+  if (!isCurrentRoom()) return
+  leaving = true
+  if (name === 'login') auth.logout()
+  await router.replace({ name })
+}
+
+function handleAccessStatus(status: number | null) {
+  switch (status) {
+    case 401:
+      void redirect('login')
+      return true
+    case 403:
+    case 404:
+      void redirect('MyRooms')
+      return true
+    default:
+      return false
+  }
+}
+
+watch(loadStatus, (status) => {
+  if (status === 409) void redirect('session-ended')
+  else handleAccessStatus(status)
+})
+watch(actionStatus, (status) => {
+  // A vote can also fail with 404 when another student has removed the question.
+  if (status !== 404) handleAccessStatus(status)
+})
 
 async function handleSubmit() {
-  if (isChangingIdentity.value) return
-
-  const submitted = await submitQuestion(draft.value)
-
-  if (submitted) {
-    draft.value = ''
-  }
+  if (!room.value || checkingSession.value || isChangingIdentity.value) return
+  if (await submitQuestion(draft.value)) draft.value = ''
 }
 
 async function handleLeaveRoom() {
   await router.push({ name: 'MyRooms' })
 }
 
-function isCurrentRoom() {
-  const route = router.currentRoute.value
-  return !disposed && route.name === 'student-room' && route.params.code === code
-}
-
-async function openEndedView() {
-  if (!isCurrentRoom() || openingEndedView) return
-
-  openingEndedView = true
-  try {
-    await router.replace({ name: 'session-ended' })
-  } finally {
-    openingEndedView = false
-  }
-}
-
-function updateConfirmedIdentity(anonymous: boolean) {
-  currentAnonymous.value = anonymous
-  router.options.history.replace(router.currentRoute.value.fullPath, {
-    studentRoomCode: code,
-    studentRoomAnonymous: anonymous,
-  })
-}
-
 function handleIdentityChanged(result: { code: string; anonymous: boolean }) {
-  if (!isCurrentRoom() || openingEndedView || result.code !== code) return
-
-  updateConfirmedIdentity(result.anonymous)
-  if (groupJoinDeferred) {
-    groupJoinDeferred = false
-    void joinRoomGroup(code).then(resyncQuestions, recoverAfterConnectionFailure)
-  }
+  if (!isCurrentRoom() || result.code !== code || !room.value) return
+  identityVersion++
+  room.value.anonymous = result.anonymous
 }
 
-function handleIdentitySubmitting(submitting: boolean) {
-  isChangingIdentity.value = submitting
-
-  if (!submitting && recoveryDeferred) {
-    recoveryDeferred = false
-    void recoverAfterConnectionFailure()
-  }
-}
-
-async function recoverAfterConnectionFailure() {
-  if (!isCurrentRoom() || openingEndedView || checkingSession.value) return
-  if (isChangingIdentity.value) {
-    recoveryDeferred = true
-    return
-  }
-
-  const anonymous = currentAnonymous.value
-  if (anonymous === null) {
-    groupJoinDeferred = true
-    return
-  }
+async function syncRoom(joinGroup: boolean) {
+  if (!isCurrentRoom()) return
+  if (syncInFlight) return syncInFlight
 
   checkingSession.value = true
+  roomError.value = ''
+  questionChangeDuringSync = false
+  syncInFlight = loadRoom(joinGroup).then(async () => {
+    if (questionChangeDuringSync && isCurrentRoom()) await resyncQuestions()
+  })
   try {
-    // Reuse the confirmed choice because joining can update participation.
-    const result = await joinRoom(code, anonymous)
-    if (isCurrentRoom() && !openingEndedView && !sessionEndedByHub) {
-      updateConfirmedIdentity(result.anonymous)
-      // The failed recovery removed this group from the service's tracked rooms.
-      await joinRoomGroup(code).catch(() => undefined)
-    }
-  } catch (error) {
-    if (axios.isAxiosError(error) && error.response?.status === 409) {
-      await openEndedView()
-    }
+    await syncInFlight
   } finally {
     checkingSession.value = false
+    syncInFlight = undefined
+  }
+}
+
+async function loadRoom(joinGroup: boolean) {
+  const version = identityVersion
+  let details: RoomDetails
+  try {
+    details = await getRoomDetails(code, detailsController.signal)
+  } catch (error) {
+    if (!isCurrentRoom()) return
+    const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
+    if (!handleAccessStatus(status)) roomError.value = 'Could not load classroom details.'
+    return
+  }
+
+  if (!isCurrentRoom()) return
+  if (details.anonymous === null) {
+    await redirect('MyRooms')
+    return
+  }
+  if (details.status !== 'active') {
+    await redirect('session-ended')
+    return
+  }
+
+  if (version !== identityVersion && room.value) details.anonymous = room.value.anonymous
+  room.value = details
+  if (joinGroup) {
+    groupRequested = true
+    try {
+      await joinRoomGroup(code)
+    } catch {
+      if (!isCurrentRoom()) return
+      roomError.value = 'Live updates are unavailable.'
+    }
+  }
+
+  if (isCurrentRoom()) {
+    questionChangeDuringSync = false
+    await resyncQuestions()
   }
 }
 
 onMounted(() => {
-  stopSessionEnded = onSessionEnded((event) => {
-    if (event.code !== code || !isCurrentRoom()) return
+  unsubscribe.push(
+    onSessionEnded((event) => {
+      if (event.code !== code || !isCurrentRoom()) return
 
-    // The SignalR service already schedules the group leave for this event.
-    sessionEndedByHub = true
-    void openEndedView()
-  })
+      sessionEndedByHub = true
+      void redirect('session-ended')
+    }),
+    onRoomRecovery(async (event) => {
+      if (event.code !== code || !isCurrentRoom()) return
 
-  stopRoomRecovery = onRoomRecovery(async (event) => {
-    if (event.code !== code || !isCurrentRoom() || openingEndedView) return
+      if (syncInFlight) await syncInFlight
+      await syncRoom(!event.recovered)
+    }),
+    onRoomQuestionsChanged(() => {
+      if (!room.value || !isCurrentRoom()) return
+      if (checkingSession.value && !isLoading.value) questionChangeDuringSync = true
+      else questionsChanged()
+    }),
+  )
 
-    if (!event.recovered) await recoverAfterConnectionFailure()
-    if (isCurrentRoom()) await resyncQuestions()
-  })
-
-  void joinRoomGroup(code).catch(recoverAfterConnectionFailure)
-  void refreshQuestions()
+  void syncRoom(true)
 })
 
 onBeforeUnmount(() => {
   disposed = true
-  stopSessionEnded?.()
-  stopRoomRecovery?.()
+  detailsController.abort()
+  for (const stop of unsubscribe) stop()
 
-  if (!sessionEndedByHub) {
+  if (groupRequested && !sessionEndedByHub) {
     void leaveRoomGroup(code).catch(() => {
       console.error('Could not leave the classroom group.')
     })
@@ -199,14 +221,15 @@ onBeforeUnmount(() => {
              pt-4 sm:pt-8 pb-6 flex-1"
     >
       <!-- Identificação da sala -->
-      <section class="mb-6 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 sm:gap-6">
-        <div class="min-w-0">
-          <h1 class="text-2xl font-bold tracking-tight sm:text-4xl">ROOM {{ code }}</h1>
-          <h2 class="mt-3 break-words text-lg font-semibold sm:text-xl">
-            {{ roomName || 'Classroom' }}
-          </h2>
-        </div>
+      <BaseCard v-if="roomError" class="mb-4">
+        <p role="alert" class="text-sm text-red-500 mb-3">{{ roomError }}</p>
+        <BaseButton variant="secondary" :disabled="checkingSession" @click="syncRoom(true)">
+          Try again
+        </BaseButton>
+      </BaseCard>
+      <p v-else-if="!room" role="status">Loading classroom...</p>
 
+      <RoomHeader v-if="room" :name="room.name" :code="room.code">
         <div
           role="group"
           aria-label="Room options"
@@ -214,7 +237,7 @@ onBeforeUnmount(() => {
         >
           <p aria-live="polite" class="text-sm text-slate-600 dark:text-slate-300">
             Identity:
-            {{ currentAnonymous === null ? 'Unknown' : currentAnonymous ? 'Anonymous' : 'Visible' }}
+            {{ room.anonymous ? 'Anonymous' : 'Visible' }}
           </p>
           <BaseButton
             variant="secondary"
@@ -226,10 +249,10 @@ onBeforeUnmount(() => {
           </BaseButton>
           <ThemeToggle />
         </div>
-      </section>
+      </RoomHeader>
 
       <!-- Lista de dúvidas -->
-      <section aria-labelledby="questions-heading">
+      <section v-if="room" aria-labelledby="questions-heading">
         <div class="flex items-center justify-between gap-3 mb-4">
           <h2
             id="questions-heading"
@@ -245,7 +268,7 @@ onBeforeUnmount(() => {
 
         <!-- Carregamento inicial -->
         <p
-          v-if="isLoading && sortedQuestions.length === 0"
+          v-if="(checkingSession || isLoading) && sortedQuestions.length === 0"
           role="status"
           class="text-sm text-slate-500 dark:text-slate-400"
         >
@@ -270,6 +293,7 @@ onBeforeUnmount(() => {
         <!-- Estado vazio -->
         <BaseCard
           v-if="
+            !checkingSession &&
             !isLoading &&
             !loadError &&
             sortedQuestions.length === 0
@@ -303,6 +327,7 @@ onBeforeUnmount(() => {
             :voting="isVoting(question.id)"
             :disabled="
               question.status === 'answered' ||
+              checkingSession ||
               Boolean(loadError)
             "
             :status="
@@ -323,6 +348,7 @@ onBeforeUnmount(() => {
 
     <!-- Formulário de submissão -->
     <footer
+      v-if="room"
       class="border-t border-slate-200 dark:border-slate-700
              bg-white/80 dark:bg-slate-900/80 backdrop-blur-md"
     >
@@ -372,7 +398,7 @@ onBeforeUnmount(() => {
         <BaseButton
           type="submit"
           class="w-full sm:w-auto sm:self-end"
-          :disabled="isSubmitting || isChangingIdentity || !draft.trim() || Boolean(loadError)"
+          :disabled="checkingSession || isSubmitting || isChangingIdentity || !draft.trim() || Boolean(loadError)"
         >
           {{ isSubmitting ? 'Submitting...' : 'Submit question' }}
         </BaseButton>
@@ -380,13 +406,14 @@ onBeforeUnmount(() => {
     </footer>
 
     <JoinRoomModal
+      v-if="room"
       :open="isIdentityOpen"
       :room-code="code"
-      :current-anonymous="currentAnonymous"
+      :current-anonymous="room.anonymous"
       :blocked="checkingSession"
       @close="isIdentityOpen = false"
       @joined="handleIdentityChanged"
-      @submitting="handleIdentitySubmitting"
+      @submitting="isChangingIdentity = $event"
     />
   </div>
 </template>

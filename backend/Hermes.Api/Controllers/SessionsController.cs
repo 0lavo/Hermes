@@ -82,6 +82,57 @@ public class SessionsController : ControllerBase
         return Ok(rooms);
     }
 
+    // Detalhes de uma sala pelo código, para a vista do aluno e o dashboard,
+    // e para ressincronizar depois de uma reconexão ao hub. Vê o dono (sempre) ou um
+    // participante da sessão mais recente, ativa ou encerrada: assim um aluno que
+    // perdeu o SessionEnded fica a saber que a sala encerrou.
+    [HttpGet("{code}")]
+    [ProducesResponseType(typeof(RoomDetailsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Details(string code)
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        var room = await _db.Rooms
+            .Include(r => r.Owner)
+            .FirstOrDefaultAsync(r => r.Code == code.Trim());
+        if (room is null)
+        {
+            return NotFound(new ErrorResponse("Sala não encontrada."));
+        }
+
+        // A sessão mais recente decide o estado e quem é participante. Só pode haver
+        // uma ativa e é sempre a última, por isso o estado bate certo com o MyRooms.
+        var latest = await _db.Sessions
+            .Where(s => s.RoomId == room.Id)
+            .OrderByDescending(s => s.Id)
+            .FirstOrDefaultAsync();
+        var status = latest is null ? "created"
+            : latest.EndedAt == null ? "active"
+            : "ended";
+
+        bool? anonymous = null; // o dono nunca é participante
+        if (room.OwnerId != userId.Value)
+        {
+            var participant = latest is null ? null : await _db.Participants
+                .FirstOrDefaultAsync(p => p.SessionId == latest.Id && p.UserId == userId.Value);
+            if (participant is null)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden,
+                    new ErrorResponse("Entra na sala antes de a consultares."));
+            }
+            anonymous = participant.IsAnonymous;
+        }
+
+        return Ok(new RoomDetailsDto(room.Code, room.Name, status, room.Owner.Name, anonymous));
+    }
+
     // Inicia uma sessão nova na sala (só o dono). Uma sala encerrada pode ser reaberta (RF30):
     // cada start cria uma Session nova, por isso os participantes e as dúvidas não passam de uma para a outra.
     [HttpPost("{code}/start")]

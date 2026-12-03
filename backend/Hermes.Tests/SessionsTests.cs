@@ -195,6 +195,102 @@ public class SessionsTests : IClassFixture<HermesApiFactory>
         Assert.Equal("ended", status[ended.Code]);
     }
 
+    // ---------- GET /api/sessions/{code} ----------
+
+    [Fact]
+    public async Task Details_SemToken_Devolve401()
+    {
+        var owner = await NewUserClientAsync();
+        var room = await CreateRoomAsync(owner);
+
+        var response = await _factory.CreateClient().GetAsync($"/api/sessions/{room.Code}");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Details_SalaInexistente_Devolve404()
+    {
+        var user = await NewUserClientAsync();
+
+        var response = await user.GetAsync("/api/sessions/000000");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Details_DoDono_DevolveOEstadoONomeDoProfessorEAnonymousNull()
+    {
+        var owner = await _factory.NewUserClientAsync("Prof. Ana");
+        var room = await CreateRoomAsync(owner, "LDP - Turma A");
+
+        var created = await owner.GetFromJsonAsync<RoomDetailsDto>($"/api/sessions/{room.Code}");
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+        var active = await owner.GetFromJsonAsync<RoomDetailsDto>($"/api/sessions/{room.Code}");
+
+        Assert.Equal(new RoomDetailsDto(room.Code, "LDP - Turma A", "created", "Prof. Ana", null), created);
+        Assert.Equal("active", active!.Status);
+    }
+
+    [Fact]
+    public async Task Details_DoAluno_DevolveAEscolhaDeAnonimato()
+    {
+        var owner = await _factory.NewUserClientAsync("Prof. Ana");
+        var student = await NewUserClientAsync();
+        var room = await CreateActiveRoomAsync(owner);
+        await student.JoinAsync(room.Code, anonymous: false);
+
+        var details = await student.GetFromJsonAsync<RoomDetailsDto>($"/api/sessions/{room.Code}");
+
+        Assert.Equal(new RoomDetailsDto(room.Code, room.Name, "active", "Prof. Ana", false), details);
+    }
+
+    [Fact]
+    public async Task Details_DoAlunoDepoisDoEnd_DevolveEnded()
+    {
+        // Reconexão: o aluno perdeu o SessionEnded e o GET diz-lhe que a sala encerrou.
+        var owner = await NewUserClientAsync();
+        var student = await NewUserClientAsync();
+        var room = await CreateActiveRoomAsync(owner);
+        await student.JoinAsync(room.Code);
+        (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).EnsureSuccessStatusCode();
+
+        var response = await student.GetAsync($"/api/sessions/{room.Code}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var details = await response.Content.ReadFromJsonAsync<RoomDetailsDto>();
+        Assert.Equal("ended", details!.Status);
+        Assert.True(details.Anonymous);
+    }
+
+    [Fact]
+    public async Task Details_DeQuemNaoEntrou_Devolve403()
+    {
+        var owner = await NewUserClientAsync();
+        var stranger = await NewUserClientAsync();
+        var room = await CreateActiveRoomAsync(owner);
+
+        var response = await stranger.GetAsync($"/api/sessions/{room.Code}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Details_AlunoDeUmaSessaoAntigaDepoisDeReabrir_Devolve403()
+    {
+        // Cada start cria uma sessão nova: quem estava na anterior tem de voltar a entrar.
+        var owner = await NewUserClientAsync();
+        var student = await NewUserClientAsync();
+        var room = await CreateActiveRoomAsync(owner);
+        await student.JoinAsync(room.Code);
+        (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+
+        var response = await student.GetAsync($"/api/sessions/{room.Code}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     // ---------- helpers ----------
 
     // Regista um utilizador novo e devolve um cliente já autenticado com o token dele.

@@ -14,12 +14,10 @@ import { useAuthStore } from '@/stores/auth'
 const StudentRoomRoute = defineComponent({
   props: {
     code: { type: String, required: true },
-    anonymous: { type: Boolean, default: null },
   },
   setup(props) {
     return () => h(StudentRoomView, {
       code: props.code,
-      anonymous: props.anonymous,
       key: props.code,
     })
   },
@@ -84,15 +82,7 @@ const router = createRouter({
       path: '/rooms/:code([1-9][0-9]{5})',
       name: 'student-room',
       component: StudentRoomRoute,
-      props: (route) => {
-        const code = String(route.params.code)
-        const { studentRoomCode, studentRoomAnonymous } = history.state
-        const anonymous = studentRoomCode === code && typeof studentRoomAnonymous === 'boolean'
-          ? studentRoomAnonymous
-          : null
-
-        return { code, anonymous }
-      },
+      props: true,
       meta: { requiresAuth: true },
     },
     {
