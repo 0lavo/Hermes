@@ -257,21 +257,8 @@ onBeforeUnmount(() => {
             :votes="question.votes"
             :voted-by-me="question.votedByMe"
             :voting="isVoting(question.id)"
-            :disabled="
-              question.status === 'answered' ||
-              checkingSession ||
-              Boolean(loadError)
-            "
-            :status="
-              question.status === 'answered'
-                ? 'ready'
-                : 'live'
-            "
-            :status-text="
-              question.status === 'answered'
-                ? 'Answered'
-                : 'Open'
-            "
+            :disabled="checkingSession || Boolean(loadError)"
+            :status="question.status"
             @vote="toggleVote(question.id)"
           />
         </div>

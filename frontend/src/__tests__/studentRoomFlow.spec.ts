@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import App from '@/App.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
+import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import router from '@/router'
 import { getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type Room, type RoomDetails } from '@/services/roomService'
 import { answerQuestion, getQuestions, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
@@ -266,17 +267,33 @@ describe('Student classroom navigation', () => {
     },
   )
 
-  it('refreshes questions for a hub event and preserves the author from each question', async () => {
+  it('moves an answered question below pending questions on a hub event and preserves its author and votes', async () => {
     await openRoom(code)
     const changed = vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]
-    vi.mocked(getQuestions).mockClear().mockImplementation(async (_, status) =>
-      status === 'pending' ? [question(1, 5), { ...question(2, 1), author: 'Named Student' }] : [],
-    )
+    let status: QuestionItem['status'] = 'pending'
+    vi.mocked(getQuestions).mockClear().mockImplementation(async (_, filter) => [
+      ...(filter === status ? [{ ...question(1, 5), status }] : []),
+      ...(filter === 'pending' ? [{ ...question(2, 1), author: 'Named Student' }] : []),
+    ])
     changed()
     await flushPromises()
     expect(getQuestions).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('Anonymous')
     expect(wrapper.text()).toContain('Named Student')
+    const cards = () => wrapper.findAllComponents(StudentQuestionCard)
+    expect(cards().map((card) => card.props('question'))).toEqual(['Question 1', 'Question 2'])
+
+    status = 'answered'
+    changed()
+    await flushPromises()
+
+    expect(cards().map((card) => card.props('question'))).toEqual(['Question 2', 'Question 1'])
+    const answered = cards()[1]!
+    expect(answered.props('votes')).toBe(5)
+    expect(answered.classes()).toContain('opacity-90')
+    expect(answered.get('.bg-emerald-100').text()).toBe('Answered')
+    expect(answered.get('.bg-emerald-100').find('svg').exists()).toBe(true)
+    expect(answered.get('button').element.disabled).toBe(true)
   })
 
   it('shows three rooms, opens the started room dashboard and can end it from My Rooms', async () => {
@@ -389,11 +406,11 @@ describe('Student classroom navigation', () => {
 
     const cards = wrapper.findAll('ul[aria-labelledby="questions-heading"] > li')
     expect(cards.map((card) => card.text())).toEqual([
-      expect.stringMatching(/5votes.*Question 2.*Answered/),
       expect.stringMatching(/2votes.*Question 1.*Pending/),
+      expect.stringMatching(/5votes.*Question 2.*Answered/),
     ])
-    expect(cards[0]?.text()).toContain('Anonymous')
-    expect(cards[1]?.text()).toContain('Visible author')
+    expect(cards[0]?.text()).toContain('Visible author')
+    expect(cards[1]?.text()).toContain('Anonymous')
     expect(cards.flatMap((card) => card.findAll('button')).map((item) => item.text()))
       .toEqual(['Mark as Answered'])
     expect(button('Mark as Answered').element.disabled).toBe(false)
@@ -412,9 +429,10 @@ describe('Student classroom navigation', () => {
     const liveRoom = room(1, 'Live')
     vi.mocked(getMyRooms).mockResolvedValue([liveRoom])
     let status: QuestionItem['status'] = 'pending'
-    vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
-      filter === status ? [{ ...question(1, 2), status }] : [],
-    )
+    vi.mocked(getQuestions).mockImplementation(async (_, filter) => [
+      ...(filter === status ? [{ ...question(1, 5), status }] : []),
+      ...(filter === 'pending' ? [question(2, 1)] : []),
+    ])
     let confirm!: (response: AnswerQuestionResponse) => void
     vi.mocked(answerQuestion).mockReturnValue(new Promise((resolve) => { confirm = resolve }))
     await router.push(`/dashboard/${liveRoom.code}`)
@@ -433,8 +451,10 @@ describe('Student classroom navigation', () => {
     confirm({ id: 1, status })
     await flushPromises()
     expect(getQuestions).toHaveBeenCalledTimes(2)
-    expect(wrapper.text()).toContain('Answered')
-    expect(wrapper.text()).not.toContain('Mark as Answered')
+    const cards = wrapper.findAllComponents(StudentQuestionCard)
+    expect(cards.map((card) => card.props('question'))).toEqual(['Question 2', 'Question 1'])
+    expect(cards[1]?.text()).toContain('Answered')
+    expect(cards[1]?.find('button').exists()).toBe(false)
   })
 
   it('refreshes after a removed-question conflict and handles live removals', async () => {

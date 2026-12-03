@@ -31,10 +31,11 @@ export function useRoomQuestions(code: string) {
   let deferredChange = false
   let disposed = false
 
-  // Ordenar por votos e, em caso de empate, por antiguidade.
+  // Mostrar primeiro as pendentes e ordenar cada estado por votos e antiguidade.
   const sortedQuestions = computed(() =>
     [...questions.value].sort(
       (a, b) =>
+        Number(a.status === 'answered') - Number(b.status === 'answered') ||
         b.votes - a.votes ||
         Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
         a.id - b.id,

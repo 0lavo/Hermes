@@ -8,7 +8,7 @@ Já permite criar contas, iniciar sessão com email e palavra-passe ou Google, t
 
 A **US09 — Entrada numa sala e escolha de identidade/anonimato** também está implementada no frontend. Um utilizador autenticado pode introduzir o código de uma sala ativa, escolher como pretende participar e enviar o pedido ao backend.
 
-As páginas de Login e Registo e o modal de entrada numa sala são responsivos e utilizam os componentes visuais do projeto. A página pública apresenta o Hermes e a página **My Rooms** permite listar, criar, iniciar e encerrar salas, bem como aceder ao modal de entrada. Os dashboards das sessões, a listagem de salas participadas e as operações de arquivo continuam em desenvolvimento.
+As páginas de Login e Registo e o modal de entrada numa sala são responsivos e utilizam os componentes visuais do projeto. A página pública apresenta o Hermes e a página **My Rooms** permite listar, criar, iniciar e encerrar salas, bem como aceder ao modal de entrada. A sala do aluno e o dashboard do professor já usam os endpoints de detalhes, dúvidas e votos, com atualização por SignalR.
 
 A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligação autenticada, gestão de grupos, receção de eventos e reconexão automática. A vista do aluno reutiliza este serviço para acompanhar o encerramento da sessão e atualizar as dúvidas depois de uma reconexão.
 
@@ -272,9 +272,9 @@ Resposta de sucesso:
 }
 ```
 
-A resposta contém a opção de anonimato efetivamente guardada pelo backend. Se o participante voltar a entrar na sala e escolher outra opção, o backend atualiza a preferência e devolve a nova escolha. Cada dúvida deverá guardar a escolha ativa no momento da sua criação, para que alterações posteriores não revelem a identidade nas dúvidas antigas.
+A resposta contém a opção de anonimato guardada pelo backend. Cada dúvida guarda a escolha ativa no momento da submissão. Alunos e professor veem os nomes dos autores visíveis. As dúvidas anónimas aparecem como **Anonymous** para ambos, mesmo que o autor altere a preferência mais tarde.
 
-Atualmente, todas as entradas exigem uma conta autenticada. Participar anonimamente significa ocultar a identidade na apresentação aos colegas, não entrar sem autenticação.
+Todas as entradas, incluindo a participação anónima, exigem uma conta autenticada.
 
 O dono não pode entrar na própria sala como participante e apenas é possível entrar quando existe uma sessão ativa.
 
@@ -289,11 +289,17 @@ O dono não pode entrar na própria sala como participante e apenas é possível
 | `409` | Indica que a sala não tem sessão ativa |
 | Outros / sem resposta | Apresenta uma mensagem genérica e permite tentar novamente |
 
-Após uma entrada bem-sucedida em **My Rooms**, em **Home** ou na página de sessão encerrada, o aluno segue para `/rooms/:code`. A escolha devolvida pelo servidor fica associada à entrada do histórico. Se não estiver disponível, a identidade é apresentada como desconhecida. O botão **Change** reutiliza o formulário de entrada para atualizar a identidade na mesma sala. A mudança aplica-se às próximas dúvidas.
+Após uma entrada bem-sucedida em **My Rooms**, em **Home** ou na página de sessão encerrada, o aluno segue para `/rooms/:code`. A vista consulta `GET /api/sessions/{code}` para obter o nome da sala, o estado e a identidade guardada, incluindo ao aceder diretamente à rota. O botão **Change** reutiliza o formulário de entrada para atualizar explicitamente a identidade. A mudança aplica-se às próximas dúvidas.
 
-A vista do aluno apresenta uma lista única com scroll vertical, ordenada por votos, e um formulário de submissão com limite de 500 caracteres. Mudar de código reinicia o rascunho e as dúvidas. A barra de opções inclui o seletor de tema.
+A vista do aluno permite submeter dúvidas até 500 caracteres, votar nas pendentes e retirar votos. O estado individual do voto vem em `votedByMe`. As dúvidas que ficam com zero votos são removidas. Mudar de código reinicia o rascunho e as dúvidas.
 
-`GET /api/sessions` lista as salas de que o utilizador é dono. **My Rooms** apresenta três salas inicialmente após aplicar a ordenação e o filtro, com a opção de expandir a lista. A última sala iniciada fica no topo enquanto a vista estiver aberta, mesmo depois de terminar. O filtro **Live** exclui salas terminadas.
+`GET /api/sessions` lista as salas de que o utilizador é dono. **My Rooms** apresenta três salas inicialmente após aplicar a ordenação e o filtro, com a opção de expandir a lista. A atividade recente de início e encerramento observada pelo frontend fica em memória até recarregar a página. O filtro **Live** exclui salas terminadas.
+
+## Dashboard do professor
+
+A rota `/dashboard/:code` verifica a propriedade da sala com `GET /api/sessions/{code}`, que devolve `anonymous: null` ao dono. O professor pode marcar uma dúvida pendente como respondida com `PATCH /api/questions/{id}/status` e o estado atualiza-se após confirmação. Se a dúvida tiver sido removida entretanto, a lista é atualizada e é apresentado um aviso.
+
+As duas vistas partilham o cabeçalho e o cartão de dúvidas. Cada vista tem uma lista única que apresenta primeiro as pendentes e depois as respondidas. Em cada estado, a ordem é por votos decrescentes e, em caso de empate, pelas mais antigas. Os cartões respondidos têm um fundo cinzento, uma barra verde e um indicador **Answered**.
 
 ## Comunicação em tempo real — SignalR (Tarefa 12)
 
@@ -304,7 +310,7 @@ O serviço `src/services/signalRService.ts` centraliza a comunicação em tempo 
 - Autenticação através do JWT existente na store de autenticação.
 - Gestão centralizada da ligação e execução sequencial das operações.
 - Entrada e saída dos grupos das salas através de `JoinRoom` e `LeaveRoom`.
-- Subscrição e cancelamento de subscrições do evento `SessionEnded`.
+- Subscrição e cancelamento de subscrições a `SessionEnded`, `QuestionChanged` e `QuestionRemoved`.
 - Saída automática do grupo quando é recebido o evento `SessionEnded`.
 - Reconexão automática e recuperação dos grupos anteriormente associados.
 - Notificação do resultado da recuperação para permitir ressincronização por REST.
@@ -320,6 +326,7 @@ O serviço `src/services/signalRService.ts` centraliza a comunicação em tempo 
 | `joinRoomGroup(code)` | Liga, se necessário, e entra no grupo da sala |
 | `leaveRoomGroup(code)` | Sai do grupo da sala |
 | `onSessionEnded(handler)` | Subscreve o encerramento de uma sessão e devolve uma função de cancelamento |
+| `onRoomQuestionsChanged(handler)` | Subscreve alterações e remoções de dúvidas e devolve uma função de cancelamento |
 | `onRoomRecovery(handler)` | Notifica o sucesso ou a falha da recuperação de um grupo e devolve uma função de cancelamento |
 | `getConnectionState()` | Devolve o estado atual da ligação |
 
@@ -329,9 +336,9 @@ A entrada no grupo SignalR não substitui a entrada na sessão por REST. O aluno
 
 Quando a ligação é interrompida, o serviço tenta reconectar-se e voltar a entrar nos grupos anteriores. O evento de recuperação indica o resultado através de `code`, `recovered` e, em caso de falha, `error`.
 
-A vista do aluno filtra os eventos pelo código da sala, remove as subscrições ao sair e volta a consultar as dúvidas por REST após a recuperação do grupo. Ao receber `SessionEnded`, abre `/session-ended`, que mantém o utilizador autenticado e permite entrar noutra sala ou voltar a **My Rooms**.
+As vistas do aluno e do professor removem as subscrições ao sair. Os eventos de dúvidas acionam uma nova consulta REST, incluindo uma leitura adicional quando chegam durante um pedido em curso. Ao recuperar a ligação, as vistas consultam os detalhes e as dúvidas para recuperar alterações ocorridas durante a interrupção. Se a recuperação do grupo falhar, as vistas verificam primeiro o acesso e o estado com `GET /api/sessions/{code}` antes de tentar voltar ao grupo. Uma nova participação na sala exige entrada explícita.
 
-Se a ligação ou recuperação do grupo falhar, a vista usa a identidade previamente confirmada para repetir o pedido REST de entrada. Apenas uma resposta `409` confirma a ausência de sessão ativa. Num acesso direto sem uma identidade confirmada, esta verificação fica indisponível. A recuperação do grupo pode perder eventos enviados durante a interrupção.
+Ao receber `SessionEnded`, o aluno segue para `/session-ended` e pode entrar noutra sala ou voltar a **My Rooms**. O professor regressa a **My Rooms**, com o encerramento registado na atividade recente.
 
 ### Teste manual
 
@@ -352,13 +359,6 @@ Substituir `CODIGO_DA_SALA` pelo código real. A ligação deverá apresentar `C
 Para testar a reconexão, parar e reiniciar apenas o backend, sem atualizar a página. Confirmar a recuperação do grupo (`recovered: true`) e o estado `Connected`. Para testar o encerramento da sessão, utilizar uma segunda conta e terminar a sessão no professor; o aluno deverá receber `SessionEnded`. Ao fazer Logout, o estado deverá passar para `Disconnected`.
 
 Se o Vite tiver recarregado o serviço por HMR, reiniciar o frontend e atualizar a página antes dos testes, para evitar importar pela consola uma instância diferente da utilizada pela aplicação. Não partilhar logs de rede que contenham JWT.
-
-### Dependências pendentes do backend
-
-- Confirmar e disponibilizar o contrato REST de leitura e submissão de dúvidas e de gestão de votos. A interface e a ressincronização estão ligadas ao cliente REST, mas o fluxo completo depende desse contrato.
-- Integrar eventos de dúvidas e votos quando estiverem acordados com a equipa.
-- Disponibilizar os detalhes da sala, incluindo o nome do professor. A página de encerramento usa uma mensagem genérica.
-- Disponibilizar a listagem de salas participadas (**Joined Rooms**) e as operações de arquivo, restauro e eliminação definitiva.
 
 ## Segurança
 
@@ -413,9 +413,8 @@ npm run build
 
 - Substituir a página inicial provisória pelo dashboard definitivo.
 - Completar a gestão de salas com as operações de arquivo, restauro e eliminação definitiva, quando os endpoints estiverem disponíveis.
-- Definir a listagem de salas participadas em **My Rooms**.
+- Implementar **Joined Rooms** e a ordenação persistente das salas no Sprint 3.
 - Integrar o Logout no menu do dashboard definitivo.
-- Integrar o SignalR no dashboard do professor e validar a ressincronização de dúvidas na API.
 - Rever a inicialização repetida do Google Identity Services e a configuração das origens autorizadas.
 - Alargar os testes aos formulários de Login/Registo e aos Navigation Guards.
 - Melhorar a apresentação de erros quando o backend está indisponível.

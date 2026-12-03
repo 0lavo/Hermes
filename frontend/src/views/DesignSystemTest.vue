@@ -171,8 +171,7 @@ const handleDemoSubmit = () => {
             question="O exame final vai incluir matéria das aulas práticas de Docker e CI/CD?"
             :votes="27"
             tag="Avaliação"
-            status="ready"
-            status-text="Answered"
+            status="answered"
           />
         </div>
       </section>

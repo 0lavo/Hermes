@@ -230,8 +230,8 @@ onBeforeUnmount(() => {
               :anonymous="question.author === null"
               :question="question.text"
               :votes="question.votes"
-              :status="question.status === 'answered' ? 'ready' : 'live'"
-              :status-text="question.status === 'answered' ? 'Answered' : 'Pending'"
+              :status="question.status"
+              status-text="Pending"
             >
               <template v-if="question.status === 'pending'" #actions>
                 <BaseButton
