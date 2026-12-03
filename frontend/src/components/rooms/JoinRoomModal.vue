@@ -9,10 +9,16 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import { joinRoom } from '@/services/roomService'
 import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{ open: boolean }>()
+const props = defineProps<{
+  open: boolean
+  roomCode?: string
+  currentAnonymous?: boolean | null
+  blocked?: boolean
+}>()
 
 const emit = defineEmits<{
   (e: 'close'): void
+  (e: 'submitting', value: boolean): void
   (e: 'joined', data: { code: string; anonymous: boolean }): void
 }>()
 
@@ -31,7 +37,7 @@ watch(
   (open) => {
     if (open) {
       code.value = ''
-      anonymous.value = null
+      anonymous.value = props.currentAnonymous ?? null
       codeError.value = ''
       choiceError.value = ''
       serverError.value = ''
@@ -44,14 +50,15 @@ function handleClose() {
 }
 
 async function handleSubmit() {
-  if (isSubmitting.value) return
+  if (isSubmitting.value || props.blocked) return
 
   codeError.value = ''
   choiceError.value = ''
   serverError.value = ''
 
-  const normalizedCode = code.value.trim()
+  const normalizedCode = props.roomCode ?? code.value.trim()
   const selectedAnonymous = anonymous.value
+  if (props.roomCode && selectedAnonymous === props.currentAnonymous) return
 
   if (!/^[1-9][0-9]{5}$/.test(normalizedCode)) {
     codeError.value = 'Introduz um código válido de 6 dígitos.'
@@ -64,6 +71,7 @@ async function handleSubmit() {
   if (codeError.value || choiceError.value || selectedAnonymous === null) return
 
   isSubmitting.value = true
+  emit('submitting', true)
 
   try {
     const result = await joinRoom(normalizedCode, selectedAnonymous)
@@ -97,10 +105,13 @@ async function handleSubmit() {
         serverError.value = 'Esta sala não tem uma sessão ativa.'
         break
       default:
-        serverError.value = 'Não foi possível entrar na sala. Tenta novamente.'
+        serverError.value = props.roomCode
+          ? 'Não foi possível alterar a identidade. Tenta novamente.'
+          : 'Não foi possível entrar na sala. Tenta novamente.'
     }
   } finally {
     isSubmitting.value = false
+    emit('submitting', false)
   }
 }
 </script>
@@ -108,17 +119,18 @@ async function handleSubmit() {
 <template>
   <BaseModal
     :open="open"
-    title="Entrar numa sala"
+    :title="roomCode ? 'Alterar identidade' : 'Entrar numa sala'"
     :close-on-backdrop="!isSubmitting"
     :close-on-escape="!isSubmitting"
     @close="handleClose"
   >
     <form class="flex flex-col gap-6" @submit.prevent="handleSubmit">
-      <p class="text-sm text-slate-600 dark:text-slate-300">
+      <p v-if="!roomCode" class="text-sm text-slate-600 dark:text-slate-300">
         Introduz o código de 6 dígitos fornecido pelo professor.
       </p>
 
       <BaseInput
+        v-if="!roomCode"
         id="join-room-code"
         v-model="code"
         label="Código da sala"
@@ -181,7 +193,11 @@ async function handleSubmit() {
       </fieldset>
 
       <p class="text-xs text-slate-500 dark:text-slate-400">
-        Podes alterar esta escolha voltando a entrar na sala.
+        {{
+          roomCode
+            ? 'A alteração aplica-se às próximas dúvidas.'
+            : 'Podes alterar esta escolha voltando a entrar na sala.'
+        }}
       </p>
 
       <p
@@ -197,8 +213,12 @@ async function handleSubmit() {
           Cancelar
         </BaseButton>
 
-        <BaseButton type="submit" :disabled="isSubmitting">
-          {{ isSubmitting ? 'A entrar...' : 'Entrar na sala' }}
+        <BaseButton
+          type="submit"
+          :disabled="isSubmitting || blocked || (Boolean(roomCode) && anonymous === currentAnonymous)"
+        >
+          <template v-if="roomCode">{{ isSubmitting ? 'A guardar...' : 'Guardar' }}</template>
+          <template v-else>{{ isSubmitting ? 'A entrar...' : 'Entrar na sala' }}</template>
         </BaseButton>
       </div>
     </form>

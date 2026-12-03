@@ -20,6 +20,19 @@ export interface JoinRoomResponse {
   anonymous: boolean
 }
 
+export interface RoomDetails {
+  code: string
+  name: string
+  status: 'created' | 'active' | 'ended'
+  ownerName: string
+  anonymous: boolean | null
+}
+
+export async function getRoomDetails(code: string, signal?: AbortSignal): Promise<RoomDetails> {
+  const { data } = await api.get<RoomDetails>(`/sessions/${encodeURIComponent(code)}`, { signal })
+  return data
+}
+
 export async function getMyRooms(): Promise<Room[]> {
   const { data } = await api.get<Room[]>('/sessions')
   return data
@@ -42,8 +55,9 @@ export async function joinRoom(
   return response.data
 }
 
-export async function startRoom(code: string): Promise<void> {
-  await api.post(`/sessions/${encodeURIComponent(code)}/start`)
+export async function startRoom(code: string): Promise<Room> {
+  const { data } = await api.post<Room>(`/sessions/${encodeURIComponent(code)}/start`)
+  return data
 }
 
 export async function endRoom(code: string): Promise<void> {

@@ -12,12 +12,14 @@ import {
   leaveRoomGroup,
   onSessionEnded,
   onRoomRecovery,
+  onRoomQuestionsChanged,
   getConnectionState,
   type SessionEndedEvent,
   type RoomRecoveryEvent,
 } from '@/services/signalRService'
 
-type EventHandler = (event: SessionEndedEvent) => void
+type EventPayload = SessionEndedEvent | { id: number }
+type EventHandler = (event: EventPayload) => void
 
 const withUrl = vi.fn<
   (url: string, options: { accessTokenFactory: () => string }) => void
@@ -63,7 +65,7 @@ function createMockConnection() {
 
   const current = {
     state: HubConnectionState.Disconnected as HubConnectionState,
-    
+
     start: vi.fn<() => Promise<void>>(async () => {
       current.state = HubConnectionState.Connected
     }),
@@ -98,7 +100,7 @@ function createMockConnection() {
     onclose: vi.fn<(callback: () => void) => void>(),
 
     // Simula um evento enviado pelo servidor.
-    emit(event: string, payload: SessionEndedEvent) {
+    emit(event: string, payload: EventPayload) {
       for (const handler of handlers.get(event) ?? []) {
         handler(payload)
       }
@@ -233,6 +235,20 @@ describe('Serviço SignalR', () => {
       'LeaveRoom',
       '482913',
     )
+  })
+
+  it('notifica alterações e remoções apenas enquanto houver subscrição', async () => {
+    const handler = vi.fn()
+    const stop = onRoomQuestionsChanged(handler)
+    await joinRoomGroup('482913')
+
+    hub.emit('QuestionChanged', { id: 1 })
+    hub.emit('QuestionRemoved', { id: 1 })
+    expect(handler).toHaveBeenCalledTimes(2)
+
+    stop()
+    hub.emit('QuestionRemoved', { id: 2 })
+    expect(handler).toHaveBeenCalledTimes(2)
   })
 
   it('recebe o evento SessionEnded', async () => {

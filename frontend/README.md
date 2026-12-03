@@ -10,7 +10,7 @@ A **US09 — Entrada numa sala e escolha de identidade/anonimato** também está
 
 As páginas de Login e Registo e o modal de entrada numa sala são responsivos e utilizam os componentes visuais do projeto. A página pública apresenta o Hermes e a página **My Rooms** permite listar, criar, iniciar e encerrar salas, bem como aceder ao modal de entrada. Os dashboards das sessões, a listagem de salas participadas e as operações de arquivo continuam em desenvolvimento.
 
-A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligação autenticada, gestão de grupos, receção de eventos e reconexão automática. A integração nos dashboards será feita numa etapa posterior.
+A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligação autenticada, gestão de grupos, receção de eventos e reconexão automática. A vista do aluno reutiliza este serviço para acompanhar o encerramento da sessão e atualizar as dúvidas depois de uma reconexão.
 
 ## Tecnologias
 
@@ -34,6 +34,10 @@ A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligaç�
 | `src/views/HomeHermes.vue` | Página inicial pública |
 | `src/views/HomeView.vue` | Página provisória, saudação, entrada numa sala e Logout |
 | `src/views/MyRooms.vue` | Listagem e gestão de salas, acesso ao modal de entrada e Logout |
+| `src/views/StudentRoomView.vue` | Vista do aluno com identidade, tema, lista única e formulário de dúvidas |
+| `src/views/SessionEndedView.vue` | Encerramento da sessão e entrada noutra sala |
+| `src/composables/useRoomQuestions.ts` | Carregamento, ordenação, validação e atualização das dúvidas |
+| `src/services/questionService.ts` | Cliente REST de dúvidas e votos, a validar com o backend |
 | `src/views/LoginView.vue` | Página de Login |
 | `src/views/RegisterView.vue` | Página de Registo |
 | `src/views/DesignSystemTest.vue` | Página de testes dos componentes visuais |
@@ -130,7 +134,9 @@ Para a autenticação Google funcionar:
 | `/register` | Registo com email/password ou Google | Público |
 | `/` | Página inicial pública do Hermes | Público |
 | `/MyRooms` | Listagem e gestão de salas e modal da US09 | Autenticado |
-| `/app` | Página provisória de entrada numa sala | Autenticado |
+| `/app` | Página de entrada numa sala | Autenticado |
+| `/rooms/:code` | Vista do aluno para um código de seis dígitos | Autenticado |
+| `/session-ended` | Sessão encerrada e entrada noutra sala | Autenticado |
 | `/test` | Página de testes do Design System | Público, durante o desenvolvimento |
 
 Se um utilizador sem sessão tentar aceder a uma rota privada, será redirecionado para `/login`. Se um utilizador autenticado tentar abrir `/login` ou `/register`, será redirecionado para `/MyRooms`.
@@ -283,9 +289,11 @@ O dono não pode entrar na própria sala como participante e apenas é possível
 | `409` | Indica que a sala não tem sessão ativa |
 | Outros / sem resposta | Apresenta uma mensagem genérica e permite tentar novamente |
 
-Após uma entrada bem-sucedida, a `HomeView.vue` apresenta uma **confirmação temporária** com o código da sala e a opção de anonimato devolvida pelo servidor. A navegação para o espaço de participação será implementada numa etapa posterior.
+Após uma entrada bem-sucedida em **My Rooms**, em **Home** ou na página de sessão encerrada, o aluno segue para `/rooms/:code`. A escolha devolvida pelo servidor fica associada à entrada do histórico. Se não estiver disponível, a identidade é apresentada como desconhecida. O botão **Change** reutiliza o formulário de entrada para atualizar a identidade na mesma sala. A mudança aplica-se às próximas dúvidas.
 
-O endpoint `GET /api/sessions` lista atualmente as salas de que o utilizador é dono. A criação e gestão básica de salas já estão disponíveis em My Rooms. O dashboard da sessão, a listagem de salas participadas e as operações de arquivo continuam pendentes.
+A vista do aluno apresenta uma lista única com scroll vertical, ordenada por votos, e um formulário de submissão com limite de 500 caracteres. Mudar de código reinicia o rascunho e as dúvidas. A barra de opções inclui o seletor de tema.
+
+`GET /api/sessions` lista as salas de que o utilizador é dono. **My Rooms** apresenta três salas inicialmente após aplicar a ordenação e o filtro, com a opção de expandir a lista. A última sala iniciada fica no topo enquanto a vista estiver aberta, mesmo depois de terminar. O filtro **Live** exclui salas terminadas.
 
 ## Comunicação em tempo real — SignalR (Tarefa 12)
 
@@ -321,9 +329,9 @@ A entrada no grupo SignalR não substitui a entrada na sessão por REST. O aluno
 
 Quando a ligação é interrompida, o serviço tenta reconectar-se e voltar a entrar nos grupos anteriores. O evento de recuperação indica o resultado através de `code`, `recovered` e, em caso de falha, `error`.
 
-Os componentes deverão utilizar essa notificação para consultar a API REST e atualizar o estado apresentado. A recuperação do grupo não garante a receção de eventos enviados durante a interrupção. Se as tentativas automáticas se esgotarem, `connect()` permite tentar recuperar a ligação manualmente.
+A vista do aluno filtra os eventos pelo código da sala, remove as subscrições ao sair e volta a consultar as dúvidas por REST após a recuperação do grupo. Ao receber `SessionEnded`, abre `/session-ended`, que mantém o utilizador autenticado e permite entrar noutra sala ou voltar a **My Rooms**.
 
-A ressincronização completa dos dados ainda não está integrada nos dashboards. O professor pode consultar as suas salas através de `getMyRooms()`, mas a ressincronização completa do aluno depende de novos endpoints REST.
+Se a ligação ou recuperação do grupo falhar, a vista usa a identidade previamente confirmada para repetir o pedido REST de entrada. Apenas uma resposta `409` confirma a ausência de sessão ativa. Num acesso direto sem uma identidade confirmada, esta verificação fica indisponível. A recuperação do grupo pode perder eventos enviados durante a interrupção.
 
 ### Teste manual
 
@@ -345,12 +353,12 @@ Para testar a reconexão, parar e reiniciar apenas o backend, sem atualizar a p�
 
 Se o Vite tiver recarregado o serviço por HMR, reiniciar o frontend e atualizar a página antes dos testes, para evitar importar pela consola uma instância diferente da utilizada pela aplicação. Não partilhar logs de rede que contenham JWT.
 
-### Integração futura
+### Dependências pendentes do backend
 
-- Integrar o serviço nos dashboards do professor e do aluno, cancelando subscrições e saindo dos grupos quando necessário.
-- Integrar os eventos `QuestionChanged` e `QuestionRemoved` quando estiverem disponíveis.
-- Completar a ressincronização dos dados através dos endpoints REST.
-- Rever com a equipa as permissões e a associação dos participantes aos grupos entre sessões consecutivas.
+- Confirmar e disponibilizar o contrato REST de leitura e submissão de dúvidas e de gestão de votos. A interface e a ressincronização estão ligadas ao cliente REST, mas o fluxo completo depende desse contrato.
+- Integrar eventos de dúvidas e votos quando estiverem acordados com a equipa.
+- Disponibilizar os detalhes da sala, incluindo o nome do professor. A página de encerramento usa uma mensagem genérica.
+- Disponibilizar a listagem de salas participadas (**Joined Rooms**) e as operações de arquivo, restauro e eliminação definitiva.
 
 ## Segurança
 
@@ -387,15 +395,7 @@ Foram confirmados os seguintes comportamentos:
 
 ### Testes automáticos
 
-O frontend utiliza Vitest e Vue Test Utils. Na última execução, **32 testes passaram em 4 ficheiros**:
-
-- `App.spec.ts` — 1 teste do componente principal (`RouterView`).
-- `auth.spec.ts` — 5 testes da store de autenticação: guardar sessão, Logout, recuperar sessão válida, rejeitar JWT inválido (`401`) e manter o token perante falha temporária de rede.
-- `roomJoin.spec.ts` — 11 testes da US09: código inválido, escolha obrigatória, envio dos dados, respeito pela escolha devolvida, erros HTTP (`400`, `401`, `403`, `404`, `409`), prevenção de submissões duplicadas e fecho do modal.
-
-- `signalR.spec.ts` — 15 testes do serviço SignalR: autenticação, gestão da ligação e dos grupos, subscrições, reconexão, recuperação e limpeza de recursos.
-
-Os testes simulam as respostas da API e a ligação SignalR, pelo que não necessitam do backend nem do Docker. O fluxo real de entrada em sala foi também verificado manualmente com o backend e a base de dados em execução.
+Os testes do frontend utilizam Vitest e Vue Test Utils. Cobrem a autenticação, o modal de entrada e alteração de identidade, as rotas privadas, a navegação entre salas, o ciclo de vida SignalR, a recuperação REST, o carregamento de dúvidas e a ordenação em **My Rooms**. Os testes usam respostas simuladas da API e uma ligação SignalR simulada e podem correr sem o backend ou o Docker.
 
 ### Comandos de verificação
 
@@ -409,16 +409,13 @@ npm run test:unit -- --run
 npm run build
 ```
 
-Na validação da Tarefa 12, os **32 testes**, o **type-check** e o **build** passaram. Oxlint e ESLint também passaram nos três ficheiros TypeScript alterados (`signalRService.ts`, `main.ts` e `signalR.spec.ts`). Os comandos de lint global acima continuam a ser úteis para verificar o restante projeto.
-
 ## Funcionalidades ainda por melhorar
 
 - Substituir a página inicial provisória pelo dashboard definitivo.
 - Completar a gestão de salas com as operações de arquivo, restauro e eliminação definitiva, quando os endpoints estiverem disponíveis.
 - Definir a listagem de salas participadas em **My Rooms**.
-- Criar o espaço de participação para onde o aluno avançará depois de entrar.
 - Integrar o Logout no menu do dashboard definitivo.
-- Integrar o SignalR nos dashboards e completar a ressincronização por REST.
+- Integrar o SignalR no dashboard do professor e validar a ressincronização de dúvidas na API.
 - Rever a inicialização repetida do Google Identity Services e a configuração das origens autorizadas.
 - Alargar os testes aos formulários de Login/Registo e aos Navigation Guards.
 - Melhorar a apresentação de erros quando o backend está indisponível.
