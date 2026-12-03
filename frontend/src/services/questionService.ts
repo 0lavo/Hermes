@@ -25,6 +25,19 @@ export interface UnvoteResponse extends VoteResponse {
   removed: boolean
 }
 
+export interface AnswerQuestionResponse {
+  id: number
+  status: 'answered'
+}
+
+export async function answerQuestion(id: number): Promise<AnswerQuestionResponse> {
+  const { data } = await api.patch<AnswerQuestionResponse>(
+    `/questions/${id}/status`,
+    { status: 'answered' },
+  )
+  return data
+}
+
 // Consultar dúvidas da sessão
 export async function getQuestions(
   code: string,

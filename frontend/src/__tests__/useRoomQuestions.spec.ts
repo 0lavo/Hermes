@@ -36,6 +36,21 @@ describe('useRoomQuestions', () => {
 
   afterEach(() => scope.stop())
 
+  it('orders pending first, then orders both states by votes and oldest first', async () => {
+    const older = '2026-01-01'
+    const newer = '2026-01-02'
+    vi.mocked(getQuestions).mockImplementation(async (_, status) => {
+      const entries = status === 'answered'
+        ? [{ id: 4, votes: 10, createdAt: newer }, { id: 5, votes: 10, createdAt: older }, { id: 6, votes: 11, createdAt: newer }]
+        : [{ id: 1, votes: 2, createdAt: newer }, { id: 2, votes: 2, createdAt: older }, { id: 3, votes: 3, createdAt: newer }]
+      return entries.map((entry) => ({ ...previousQuestion, ...entry, status: status ?? 'pending' }))
+    })
+
+    await state.refreshQuestions()
+
+    expect(state.sortedQuestions.value.map(({ id }) => id)).toEqual([3, 2, 1, 6, 5, 4])
+  })
+
   it('shares a pending read and discards it when a resync is requested', async () => {
     const complete = delayRead()
     const first = state.refreshQuestions()

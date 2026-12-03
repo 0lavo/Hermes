@@ -1,6 +1,6 @@
 # Hermes — Radar de Dúvidas em Tempo Real
 
-Aplicação web para os alunos sinalizarem dúvidas durante a aula, em tempo real e de forma anónima para os colegas. O professor cria uma sala, os alunos entram com o código, submetem dúvidas e votam, e o professor acompanha tudo num dashboard.
+Aplicação web para os alunos sinalizarem dúvidas durante a aula em tempo real, com a opção de participar anonimamente. O professor cria uma sala, os alunos entram com o código, submetem dúvidas e votam, e o professor acompanha tudo num dashboard.
 
 **Equipa:** João Borges, Olavo Moreira, Diogo Pimenta, Maria Giulia Barbosa
 
@@ -182,7 +182,7 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 | `QuestionChanged` | dúvida: `{ id, text, status, votes, author, createdAt, answeredAt }` | Dúvida criada, votada, com o voto retirado ou marcada como respondida (com `status: "answered"`, sai das pendentes e passa para as respondidas) |
 | `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos e saiu da lista |
 
-- **Anonimato:** o `author` vem a `null` quando a dúvida é anónima, para todos, incluindo o professor. O servidor é que o esconde; o frontend só mostra o que recebe.
+- **Anonimato:** alunos e professor veem o nome dos autores visíveis. O servidor devolve `author: null` para dúvidas anónimas em todos os clientes. A escolha fica registada no momento da submissão.
 - **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}` (se vier `ended`, a sala encerrou durante a quebra) e o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
 - Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 - **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
@@ -213,6 +213,18 @@ npm run dev
 É necessário configurar previamente o ficheiro `frontend/.env` com o endereço da API e o Google Client ID.
 
 Para consultar a estrutura do frontend, as instruções de configuração e os testes, ver o [README do frontend](frontend/README.md).
+
+### Sala do aluno e dashboard do professor
+
+- Em **My Rooms**, **Start** inicia a sessão e abre o dashboard no mesmo separador. **Open live dashboard** abre uma sessão já ativa. A rota autenticada `/dashboard/:code` confirma a propriedade através de `GET /api/sessions/{code}`. A API devolve `anonymous: null` ao dono da sala.
+- As duas vistas usam o mesmo cabeçalho com o nome real da sala e o subtítulo **Classroom · código**. A vista do aluno recupera a identidade guardada em `GET /api/sessions/{code}`. A alteração de identidade é explícita e aplica-se às próximas dúvidas.
+- O aluno pode submeter dúvidas, votar nas pendentes e retirar o próprio voto. O voto atual vem de `votedByMe`. As dúvidas que ficam com zero votos são removidas.
+- As duas vistas apresentam uma lista única, com as dúvidas pendentes primeiro e as respondidas depois. Dentro de cada estado, a ordem é por votos decrescentes, com as mais antigas primeiro em caso de empate. Os nomes dos autores visíveis aparecem perante alunos e professor. As dúvidas anónimas aparecem como **Anonymous** perante ambos.
+- **Mark as Answered** envia `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`. O cartão atualiza o estado após confirmação. Se a dúvida tiver sido removida entretanto, o dashboard mostra um aviso e atualiza a lista.
+- Os eventos `QuestionChanged` e `QuestionRemoved` atualizam a lista. Após reconexão, ambas as vistas recuperam o grupo SignalR e consultam os detalhes e as dúvidas. Se a sala tiver sido reaberta, o aluno precisa de entrar explicitamente na nova sessão.
+- **End session** pede confirmação. O encerramento encaminha o professor para **My Rooms** e o aluno para a página de sessão encerrada. O evento `SessionEnded` mantém esse comportamento quando a sessão é encerrada noutra janela.
+
+**Limitações.** **My Rooms** ordena pela atividade recente observada pelo frontend, guardada em memória. A ordem perde-se ao recarregar a página. **Joined Rooms** e a ordenação persistente das salas ficam para o Sprint 3. A página de sessão encerrada apresenta uma mensagem genérica.
 
 ## Documentação
 
