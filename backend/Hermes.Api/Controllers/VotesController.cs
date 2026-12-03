@@ -1,3 +1,4 @@
+using System.Data;
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Entities;
@@ -5,6 +6,7 @@ using Hermes.Api.Hubs;
 using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hermes.Api.Controllers;
@@ -55,10 +57,11 @@ public class VotesController : ControllerBase
             {
                 await _db.SaveChangesAsync();
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (IsDuplicateVote(ex))
             {
                 // Duplo clique: a chave primária (QuestionId, ParticipantId) trava o segundo pedido
-                // e o voto do primeiro já conta.
+                // e o voto do primeiro já conta. Qualquer outro erro de gravação sobe (500) em vez
+                // de ser devolvido como sucesso.
                 _db.ChangeTracker.Clear();
             }
         }
@@ -73,8 +76,9 @@ public class VotesController : ControllerBase
     }
 
     // Retira o teu voto (RF15). Sem votos, a dúvida sai da lista ativa (RF16).
-    // shortcut: dois alunos a retirar o último voto ao mesmo tempo podem ver ambos "votes > 0";
-    // nesse caso a dúvida fica com 0 votos até alguém a atualizar.
+    // O delete do voto e a mudança de estado correm na mesma transação: ou ficam os dois aplicados,
+    // ou nenhum (nunca uma dúvida com 0 votos ainda "pending"). Serializable para que dois alunos
+    // a retirar os últimos votos não leiam ambos "ainda há votos" e deixem a dúvida na lista.
     [HttpDelete]
     [ProducesResponseType(typeof(UnvoteResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -95,6 +99,12 @@ public class VotesController : ControllerBase
             return error;
         }
 
+        // A transação só existe nos providers relacionais (SQL Server); o InMemory dos testes ignora-a,
+        // e lá não há escritas concorrentes para serializar.
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+            : null;
+
         var vote = await _db.Votes.FirstOrDefaultAsync(v => v.QuestionId == id && v.ParticipantId == participant!.Id);
         if (vote is not null)
         {
@@ -104,12 +114,18 @@ public class VotesController : ControllerBase
 
         var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
         var removed = votes == 0;
-        if (removed)
+        if (removed && question!.Status != QuestionStatus.Removed)
         {
-            question!.Status = QuestionStatus.Removed;
+            question.Status = QuestionStatus.Removed;
             await _db.SaveChangesAsync();
         }
 
+        if (tx is not null)
+        {
+            await tx.CommitAsync();
+        }
+
+        // Os eventos só saem depois do commit: ninguém é avisado de um estado que a BD não gravou.
         if (vote is not null)
         {
             var roomCode = question!.Session.Room.Code;
@@ -135,6 +151,11 @@ public class VotesController : ControllerBase
         q.IsAnonymous ? null : q.Author.User.Name,
         q.CreatedAt,
         q.AnsweredAt);
+
+    // 2627 = chave primária/unique violada, 2601 = índice único duplicado: é o duplo clique no voto.
+    // Só esses casos são engolidos; o resto (FK, constraint, trigger) tem de falhar a sério.
+    private static bool IsDuplicateVote(DbUpdateException exception) =>
+        exception.InnerException is SqlException sql && sql.Number is 2627 or 2601;
 
     // Carrega a dúvida e valida que o utilizador é participante da sessão ativa a que ela pertence.
     private async Task<(Question? Question, Participant? Participant, IActionResult? Error)> LoadAsync(int id, int userId)
