@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import axios from 'axios'
 import { useRouter } from 'vue-router'
+import RoomHeader from '@/components/rooms/RoomHeader.vue'
 import EndSessionModal from '@/components/rooms/EndSessionModal.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -8,53 +10,42 @@ import HermesHeader from '@/components/ui/HermesHeader.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import { useRoomQuestions } from '@/composables/useRoomQuestions'
-import { endRoom, getMyRooms, type Room } from '@/services/roomService'
+import { endRoom, getRoomDetails, type RoomDetails } from '@/services/roomService'
 import { useRoomActivityStore } from '@/stores/roomActivity'
-import {
-  joinRoomGroup,
-  leaveRoomGroup,
-  onRoomRecovery,
-  onSessionEnded,
-} from '@/services/signalRService'
+import { useRoomLiveSync } from '@/composables/useRoomLiveSync'
+import { useAuthStore } from '@/stores/auth'
 
 const { code } = defineProps<{ code: string }>()
 const router = useRouter()
 const { recordActivity } = useRoomActivityStore()
-const room = ref<Room>()
-const roomLoading = ref(true)
+const auth = useAuthStore()
+const room = ref<RoomDetails>()
+const detailsController = new AbortController()
 const roomError = ref('')
-const connectionError = ref('')
 const endOpen = ref(false)
 const ending = ref(false)
 const endError = ref('')
 const leaving = ref(false)
 let disposed = false
-let groupRequested = false
 let endRecorded = false
-let stopSessionEnded: (() => void) | undefined
-let stopRoomRecovery: (() => void) | undefined
 
+const questions = useRoomQuestions(code)
 const {
   sortedQuestions,
   isLoading,
   loadError,
   refreshQuestions,
-  resyncQuestions,
-} = useRoomQuestions(code)
+  loadStatus,
+  actionStatus,
+  actionError,
+  isAnswering,
+  markAsAnswered,
+} = questions
 
 function isCurrentRoom() {
   const route = router.currentRoute.value
   return !disposed && !leaving.value && route.name === 'teacher-dashboard' &&
     route.params.code === code
-}
-
-async function leaveGroup() {
-  if (!groupRequested) return
-
-  groupRequested = false
-  await leaveRoomGroup(code).catch(() => {
-    console.error('Could not leave the classroom group.')
-  })
 }
 
 async function returnToMyRooms() {
@@ -77,60 +68,70 @@ async function finishSession() {
   await returnToMyRooms()
 }
 
+function showUnavailableRoom() {
+  room.value = undefined
+  roomError.value = 'This classroom is unavailable in My Rooms.'
+  void leaveGroup()
+}
+
+function handleAccessStatus(status: number | null) {
+  if (!isCurrentRoom()) return
+  if (status === 401) {
+    leaving.value = true
+    auth.logout()
+    void router.replace({ name: 'login' })
+  } else if (status === 403 || status === 404) {
+    showUnavailableRoom()
+  }
+}
+
+watch(loadStatus, (status) => {
+  if (status === 409 && isCurrentRoom()) void finishSession()
+  else handleAccessStatus(status)
+})
+watch(actionStatus, (status) => {
+  if (status === 401 || status === 403) handleAccessStatus(status)
+})
+
 async function checkRoom() {
   try {
-    const ownedRoom = (await getMyRooms()).find((item) => item.code === code)
+    const details = await getRoomDetails(code, detailsController.signal)
     if (!isCurrentRoom()) return false
 
-    if (!ownedRoom) {
-      room.value = undefined
-      roomError.value = 'This classroom is unavailable in My Rooms.'
-      void leaveGroup()
+    // Only the owner receives a null anonymous value from the details endpoint.
+    if (details.anonymous !== null) {
+      showUnavailableRoom()
       return false
     }
 
-    const status = ownedRoom.status.toLowerCase()
-    if (!['active', 'live'].includes(status)) {
-      if (room.value && status === 'ended') {
-        await finishSession()
-      } else {
-        await returnToMyRooms()
-      }
+    if (details.status !== 'active') {
+      if (details.status === 'ended' && room.value) await finishSession()
+      else await returnToMyRooms()
       return false
     }
 
     roomError.value = ''
-    room.value = ownedRoom
+    room.value = details
     return true
-  } catch {
-    if (isCurrentRoom()) roomError.value = 'Could not verify the classroom. Please try again.'
+  } catch (error) {
+    if (!isCurrentRoom()) return false
+    const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
+    if (status === 401 || status === 403 || status === 404) handleAccessStatus(status)
+    else roomError.value = 'Could not verify the classroom. Please try again.'
     return false
   }
 }
 
-async function syncRoom(rejoin: boolean) {
-  if (rejoin) {
-    groupRequested = true
-    try {
-      await joinRoomGroup(code)
-      connectionError.value = ''
-    } catch {
-      connectionError.value = 'Live updates are unavailable.'
-    }
-  }
-
-  // Check again after joining to catch an ending that occurred before subscription.
-  if (isCurrentRoom() && await checkRoom()) void resyncQuestions()
-}
-
-async function loadRoom() {
-  roomLoading.value = true
-  try {
-    if (await checkRoom()) await syncRoom(true)
-  } finally {
-    roomLoading.value = false
-  }
-}
+const {
+  checkingSession: roomLoading,
+  connectionError,
+  syncRoom,
+  leaveGroup,
+} = useRoomLiveSync(code, questions, {
+  isCurrentRoom,
+  checkRoom,
+  sessionEnded: () => { void finishSession() },
+})
 
 function openEndModal() {
   endError.value = ''
@@ -152,32 +153,9 @@ async function confirmEndSession() {
   }
 }
 
-onMounted(() => {
-  stopSessionEnded = onSessionEnded((event) => {
-    if (event.code !== code || !groupRequested || !isCurrentRoom()) return
-
-    // SignalR already schedules the group leave when it receives this event.
-    groupRequested = false
-    void finishSession()
-  })
-  stopRoomRecovery = onRoomRecovery(async (event) => {
-    if (event.code !== code || !isCurrentRoom()) return
-
-    if (event.recovered) {
-      connectionError.value = ''
-      await syncRoom(false)
-    } else if (await checkRoom()) {
-      await syncRoom(true)
-    }
-  })
-  void loadRoom()
-})
-
 onBeforeUnmount(() => {
   disposed = true
-  stopSessionEnded?.()
-  stopRoomRecovery?.()
-  void leaveGroup()
+  detailsController.abort()
 })
 </script>
 
@@ -195,13 +173,9 @@ onBeforeUnmount(() => {
     </HermesHeader>
 
     <main class="mx-auto w-full max-w-6xl flex-1 px-4 pb-6 pt-4 sm:px-6 sm:pt-8">
-      <section class="mb-6 flex items-start justify-between gap-4">
-        <div v-if="room" class="min-w-0">
-          <h1 class="break-words text-2xl font-bold tracking-tight sm:text-4xl">{{ room.name }}</h1>
-          <p class="mt-3 text-lg font-semibold sm:text-xl">Classroom · {{ room.code }}</p>
-        </div>
-        <ThemeToggle class="ml-auto shrink-0" />
-      </section>
+      <RoomHeader v-if="room" :name="room.name" :code="room.code">
+        <ThemeToggle class="justify-self-end" />
+      </RoomHeader>
 
       <p v-if="roomLoading" role="status" class="text-sm text-slate-600 dark:text-slate-300">
         Loading classroom...
@@ -209,7 +183,7 @@ onBeforeUnmount(() => {
       <BaseCard v-else-if="roomError">
         <p role="alert" class="mb-3 text-sm text-red-700 dark:text-red-300">{{ roomError }}</p>
         <div class="flex flex-wrap gap-2">
-          <BaseButton variant="secondary" @click="loadRoom">Try again</BaseButton>
+          <BaseButton variant="secondary" @click="syncRoom(true)">Try again</BaseButton>
           <BaseButton variant="secondary" @click="returnToMyRooms">My Rooms</BaseButton>
         </div>
       </BaseCard>
@@ -220,7 +194,7 @@ onBeforeUnmount(() => {
         </h2>
         <BaseCard v-if="connectionError" class="mb-4">
           <p role="status" class="mb-3 text-sm">{{ connectionError }}</p>
-          <BaseButton variant="secondary" @click="loadRoom">Reconnect</BaseButton>
+          <BaseButton variant="secondary" @click="syncRoom(true)">Reconnect</BaseButton>
         </BaseCard>
         <p
           v-if="isLoading && !sortedQuestions.length"
@@ -238,6 +212,9 @@ onBeforeUnmount(() => {
         <BaseCard v-if="!isLoading && !loadError && !sortedQuestions.length" class="text-center">
           <p class="font-semibold">No questions yet</p>
         </BaseCard>
+        <p v-if="actionError" role="alert" class="mb-4 text-sm text-red-700 dark:text-red-300">
+          {{ actionError }}
+        </p>
         <ul
           v-if="sortedQuestions.length"
           aria-labelledby="questions-heading"
@@ -249,14 +226,22 @@ onBeforeUnmount(() => {
           <li v-for="question in sortedQuestions" :key="question.id">
             <StudentQuestionCard
               read-only
+              :author="question.author ?? undefined"
+              :anonymous="question.author === null"
               :question="question.text"
               :votes="question.votes"
               :status="question.status === 'answered' ? 'ready' : 'live'"
               :status-text="question.status === 'answered' ? 'Answered' : 'Pending'"
             >
               <template v-if="question.status === 'pending'" #actions>
-                <BaseButton size="sm" variant="secondary" disabled>
-                  Mark as Answered
+                <BaseButton
+                  size="sm"
+                  variant="secondary"
+                  :disabled="isAnswering(question.id) || ending || Boolean(loadError)"
+                  :aria-busy="isAnswering(question.id)"
+                  @click="markAsAnswered(question.id)"
+                >
+                  {{ isAnswering(question.id) ? 'Marking...' : 'Mark as Answered' }}
                 </BaseButton>
               </template>
             </StudentQuestionCard>

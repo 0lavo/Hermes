@@ -130,13 +130,13 @@ function handleVote() {
     <div class="flex-1 min-w-0 flex flex-col gap-2">
 
       <!-- Author -->
-      <div v-if="!readOnly" class="flex flex-wrap items-center gap-2">
+      <div v-if="!readOnly || displayAuthor" class="flex flex-wrap items-center gap-2">
         <span class="text-sm font-semibold text-slate-900 dark:text-white">
           {{ displayAuthor }}
         </span>
 
         <span
-          v-if="anonymous"
+          v-if="anonymous && !readOnly"
           class="text-xs px-2 py-0.5 rounded-md
                  bg-slate-100 dark:bg-slate-700
                  text-slate-500 dark:text-slate-300 font-medium"

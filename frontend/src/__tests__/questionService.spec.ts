@@ -5,6 +5,7 @@ import {
   createQuestion,
   voteQuestion,
   unvoteQuestion,
+  answerQuestion,
 } from '@/services/questionService'
 
 vi.mock('@/services/api', () => ({
@@ -12,12 +13,21 @@ vi.mock('@/services/api', () => ({
     get: vi.fn<typeof api.get>(),
     post: vi.fn<typeof api.post>(),
     delete: vi.fn<typeof api.delete>(),
+    patch: vi.fn<typeof api.patch>(),
   },
 }))
 
 describe('questionService', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+  })
+
+  it('marca a dúvida como respondida', async () => {
+    const data = { id: 12, status: 'answered' }
+    vi.mocked(api.patch).mockResolvedValueOnce({ data })
+
+    await expect(answerQuestion(12)).resolves.toEqual(data)
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith('/questions/12/status', { status: 'answered' })
   })
 
   it('consulta as dúvidas pendentes da sala', async () => {

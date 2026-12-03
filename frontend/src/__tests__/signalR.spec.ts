@@ -238,7 +238,7 @@ describe('Serviço SignalR', () => {
   })
 
   it('notifica alterações e remoções apenas enquanto houver subscrição', async () => {
-    const handler = vi.fn()
+    const handler = vi.fn<() => void>()
     const stop = onRoomQuestionsChanged(handler)
     await joinRoomGroup('482913')
 

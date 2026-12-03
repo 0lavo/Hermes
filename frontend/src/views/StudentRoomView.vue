@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 
@@ -13,13 +13,7 @@ import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 
 import { QUESTION_MAX_LENGTH, useRoomQuestions } from '@/composables/useRoomQuestions'
 import { getRoomDetails, type RoomDetails } from '@/services/roomService'
-import {
-  joinRoomGroup,
-  leaveRoomGroup,
-  onRoomQuestionsChanged,
-  onRoomRecovery,
-  onSessionEnded,
-} from '@/services/signalRService'
+import { useRoomLiveSync } from '@/composables/useRoomLiveSync'
 import { useAuthStore } from '@/stores/auth'
 
 const { code } = defineProps<{ code: string }>()
@@ -30,17 +24,12 @@ const room = ref<RoomDetails | null>(null)
 const roomError = ref('')
 const isIdentityOpen = ref(false)
 const isChangingIdentity = ref(false)
-const checkingSession = ref(false)
 const detailsController = new AbortController()
 let disposed = false
 let leaving = false
-let groupRequested = false
-let sessionEndedByHub = false
 let identityVersion = 0
-let questionChangeDuringSync = false
-let syncInFlight: Promise<void> | undefined
-const unsubscribe: (() => void)[] = []
 
+const questions = useRoomQuestions(code)
 const {
   sortedQuestions,
   isLoading,
@@ -50,12 +39,10 @@ const {
   actionError,
   actionStatus,
   refreshQuestions,
-  resyncQuestions,
-  questionsChanged,
   submitQuestion,
   toggleVote,
   isVoting,
-} = useRoomQuestions(code)
+} = questions
 
 function isCurrentRoom() {
   const route = router.currentRoute.value
@@ -107,98 +94,43 @@ function handleIdentityChanged(result: { code: string; anonymous: boolean }) {
   room.value.anonymous = result.anonymous
 }
 
-async function syncRoom(joinGroup: boolean) {
-  if (!isCurrentRoom()) return
-  if (syncInFlight) return syncInFlight
-
-  checkingSession.value = true
-  roomError.value = ''
-  questionChangeDuringSync = false
-  syncInFlight = loadRoom(joinGroup).then(async () => {
-    if (questionChangeDuringSync && isCurrentRoom()) await resyncQuestions()
-  })
-  try {
-    await syncInFlight
-  } finally {
-    checkingSession.value = false
-    syncInFlight = undefined
-  }
-}
-
-async function loadRoom(joinGroup: boolean) {
+async function checkRoom() {
   const version = identityVersion
   let details: RoomDetails
   try {
     details = await getRoomDetails(code, detailsController.signal)
   } catch (error) {
-    if (!isCurrentRoom()) return
+    if (!isCurrentRoom()) return false
     const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
     if (!handleAccessStatus(status)) roomError.value = 'Could not load classroom details.'
-    return
+    return false
   }
 
-  if (!isCurrentRoom()) return
+  if (!isCurrentRoom()) return false
   if (details.anonymous === null) {
     await redirect('MyRooms')
-    return
+    return false
   }
   if (details.status !== 'active') {
     await redirect('session-ended')
-    return
+    return false
   }
 
   if (version !== identityVersion && room.value) details.anonymous = room.value.anonymous
+  roomError.value = ''
   room.value = details
-  if (joinGroup) {
-    groupRequested = true
-    try {
-      await joinRoomGroup(code)
-    } catch {
-      if (!isCurrentRoom()) return
-      roomError.value = 'Live updates are unavailable.'
-    }
-  }
-
-  if (isCurrentRoom()) {
-    questionChangeDuringSync = false
-    await resyncQuestions()
-  }
+  return true
 }
 
-onMounted(() => {
-  unsubscribe.push(
-    onSessionEnded((event) => {
-      if (event.code !== code || !isCurrentRoom()) return
-
-      sessionEndedByHub = true
-      void redirect('session-ended')
-    }),
-    onRoomRecovery(async (event) => {
-      if (event.code !== code || !isCurrentRoom()) return
-
-      if (syncInFlight) await syncInFlight
-      await syncRoom(!event.recovered)
-    }),
-    onRoomQuestionsChanged(() => {
-      if (!room.value || !isCurrentRoom()) return
-      if (checkingSession.value && !isLoading.value) questionChangeDuringSync = true
-      else questionsChanged()
-    }),
-  )
-
-  void syncRoom(true)
+const { checkingSession, connectionError, syncRoom } = useRoomLiveSync(code, questions, {
+  isCurrentRoom,
+  checkRoom,
+  sessionEnded: () => { void redirect('session-ended') },
 })
 
 onBeforeUnmount(() => {
   disposed = true
   detailsController.abort()
-  for (const stop of unsubscribe) stop()
-
-  if (groupRequested && !sessionEndedByHub) {
-    void leaveRoomGroup(code).catch(() => {
-      console.error('Could not leave the classroom group.')
-    })
-  }
 })
 </script>
 
@@ -221,8 +153,8 @@ onBeforeUnmount(() => {
              pt-4 sm:pt-8 pb-6 flex-1"
     >
       <!-- Identificação da sala -->
-      <BaseCard v-if="roomError" class="mb-4">
-        <p role="alert" class="text-sm text-red-500 mb-3">{{ roomError }}</p>
+      <BaseCard v-if="roomError || connectionError" class="mb-4">
+        <p role="alert" class="text-sm text-red-500 mb-3">{{ roomError || connectionError }}</p>
         <BaseButton variant="secondary" :disabled="checkingSession" @click="syncRoom(true)">
           Try again
         </BaseButton>

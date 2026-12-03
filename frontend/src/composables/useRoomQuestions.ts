@@ -6,6 +6,7 @@ import {
   createQuestion,
   voteQuestion,
   unvoteQuestion,
+  answerQuestion,
   type QuestionItem,
 } from '@/services/questionService'
 
@@ -22,6 +23,7 @@ export function useRoomQuestions(code: string) {
   const actionStatus = ref<number | null>(null)
 
   const votingIds = ref(new Set<number>())
+  const answeringIds = ref(new Set<number>())
 
   const controller = new AbortController()
   let requestVersion = 0
@@ -109,7 +111,7 @@ export function useRoomQuestions(code: string) {
   function questionsChanged() {
     if (disposed) return
     // A write can broadcast its event before returning the REST response.
-    if (!refreshInFlight && (isSubmitting.value || votingIds.value.size > 0)) {
+    if (!refreshInFlight && (isSubmitting.value || votingIds.value.size || answeringIds.value.size)) {
       deferredChange = true
       return
     }
@@ -117,11 +119,11 @@ export function useRoomQuestions(code: string) {
     void resyncQuestions()
   }
 
-  async function handleActionFailure(error: unknown, message: string) {
+  async function handleActionFailure(error: unknown, message: string | ((status: number | null) => string)) {
     if (disposed) return
     const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
     actionStatus.value = status
-    actionError.value = message
+    actionError.value = typeof message === 'string' ? message : message(status)
 
     if (deferredChange || status === 404 || status === 409) await resyncQuestions()
   }
@@ -196,6 +198,39 @@ export function useRoomQuestions(code: string) {
     return votingIds.value.has(id)
   }
 
+  function isAnswering(id: number): boolean {
+    return answeringIds.value.has(id)
+  }
+
+  async function markAsAnswered(id: number): Promise<void> {
+    if (disposed || isAnswering(id)) return
+    if (!questions.value.some((question) => question.id === id && question.status === 'pending')) return
+
+    answeringIds.value.add(id)
+    actionError.value = ''
+    actionStatus.value = null
+
+    try {
+      const { status } = await answerQuestion(id)
+      if (disposed) return
+
+      // The confirmed status stays visible even if the follow-up read fails.
+      questions.value = questions.value.map((question) =>
+        question.id === id ? { ...question, status } : question,
+      )
+      await resyncQuestions()
+    } catch (error) {
+      await handleActionFailure(error, (status) => {
+        if (status === 404 || status === 409) return 'This question is no longer available to answer.'
+        if (status === 403) return 'You do not have permission to mark this question as answered.'
+        return 'Could not mark the question as answered. Please try again.'
+      })
+    } finally {
+      answeringIds.value.delete(id)
+      if (deferredChange) questionsChanged()
+    }
+  }
+
   // Impedir atualizações tardias após sair da vista.
   onScopeDispose(() => {
     disposed = true
@@ -218,5 +253,7 @@ export function useRoomQuestions(code: string) {
     submitQuestion,
     toggleVote,
     isVoting,
+    isAnswering,
+    markAsAnswered,
   }
 }

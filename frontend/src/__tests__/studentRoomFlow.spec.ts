@@ -5,7 +5,7 @@ import App from '@/App.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import router from '@/router'
 import { getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type Room, type RoomDetails } from '@/services/roomService'
-import { getQuestions, type QuestionItem } from '@/services/questionService'
+import { answerQuestion, getQuestions, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
 import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
 
 vi.mock('@/stores/auth', () => ({
@@ -21,6 +21,7 @@ vi.mock('@/services/roomService', () => ({
   joinRoom: vi.fn<typeof joinRoom>(),
 }))
 vi.mock('@/services/questionService', () => ({
+  answerQuestion: vi.fn<typeof answerQuestion>(),
   getQuestions: vi.fn<typeof getQuestions>(),
 }))
 vi.mock('@/services/signalRService', () => ({
@@ -33,7 +34,7 @@ vi.mock('@/services/signalRService', () => ({
 
 const auth = vi.hoisted(() => ({
   authenticated: true,
-  logout: vi.fn(),
+  logout: vi.fn<() => void>(),
 }))
 const stopEnded = vi.fn<() => void>()
 const stopRecovery = vi.fn<() => void>()
@@ -41,7 +42,7 @@ const stopQuestions = vi.fn<() => void>()
 const code = '482913'
 const otherCode = '543210'
 
-function details(roomCode: string, anonymous = false): RoomDetails {
+function details(roomCode: string, anonymous: boolean | null = false): RoomDetails {
   return { code: roomCode, name: 'Computer Science', status: 'active', ownerName: 'Teacher', anonymous }
 }
 
@@ -67,7 +68,10 @@ describe('Student classroom navigation', () => {
     auth.authenticated = true
     auth.logout.mockImplementation(() => { auth.authenticated = false })
     vi.mocked(getMyRooms).mockResolvedValue([])
-    vi.mocked(getRoomDetails).mockImplementation(async (roomCode) => details(roomCode))
+    vi.mocked(getRoomDetails).mockImplementation(async (roomCode) => {
+      if (router.currentRoute.value.name !== 'teacher-dashboard') return details(roomCode)
+      return { ...details(roomCode, null), name: room(Number(roomCode) - 100000).name }
+    })
     vi.mocked(getQuestions).mockResolvedValue([])
     vi.mocked(joinRoomGroup).mockResolvedValue(undefined)
     vi.mocked(leaveRoomGroup).mockResolvedValue(undefined)
@@ -362,6 +366,7 @@ describe('Student classroom navigation', () => {
 
   it('keeps the teacher dashboard closed to a user who does not own the room', async () => {
     vi.mocked(getMyRooms).mockResolvedValue([room(1, 'Live')])
+    vi.mocked(getRoomDetails).mockResolvedValueOnce(details(code, true))
     await router.push(`/dashboard/${code}`)
     await flushPromises()
 
@@ -371,12 +376,12 @@ describe('Student classroom navigation', () => {
     expect(getQuestions).not.toHaveBeenCalled()
   })
 
-  it('shows both question states without authors or vote controls and refreshes after recovery', async () => {
+  it('shows visible authors and anonymous labels without vote controls and refreshes after recovery', async () => {
     const liveRoom = room(1, 'Live')
     vi.mocked(getMyRooms).mockResolvedValue([liveRoom])
     vi.mocked(getQuestions).mockImplementation(async (_, status) =>
       status === 'pending'
-        ? [{ ...question(1, 2), author: 'Private author' }]
+        ? [{ ...question(1, 2), author: 'Visible author' }]
         : [{ ...question(2, 5), status: 'answered' }],
     )
     await router.push(`/dashboard/${liveRoom.code}`)
@@ -387,17 +392,76 @@ describe('Student classroom navigation', () => {
       expect.stringMatching(/5votes.*Question 2.*Answered/),
       expect.stringMatching(/2votes.*Question 1.*Pending/),
     ])
-    expect(wrapper.text()).not.toContain('Private author')
+    expect(cards[0]?.text()).toContain('Anonymous')
+    expect(cards[1]?.text()).toContain('Visible author')
     expect(cards.flatMap((card) => card.findAll('button')).map((item) => item.text()))
       .toEqual(['Mark as Answered'])
-    expect(button('Mark as Answered').element.disabled).toBe(true)
+    expect(button('Mark as Answered').element.disabled).toBe(false)
 
     vi.mocked(getQuestions).mockClear()
+    vi.mocked(getRoomDetails).mockResolvedValueOnce({ ...details(liveRoom.code, null), name: 'Updated name' })
     const recover = vi.mocked(onRoomRecovery).mock.calls[0]![0]
     await recover({ code: liveRoom.code, recovered: true })
     await flushPromises()
+    expect(wrapper.get('h1').text()).toBe('Updated name')
     expect(vi.mocked(getQuestions).mock.calls.map(([, status]) => status))
       .toEqual(['pending', 'answered'])
+  })
+
+  it('keeps the question pending until PATCH confirms and avoids duplicate requests', async () => {
+    const liveRoom = room(1, 'Live')
+    vi.mocked(getMyRooms).mockResolvedValue([liveRoom])
+    let status: QuestionItem['status'] = 'pending'
+    vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+      filter === status ? [{ ...question(1, 2), status }] : [],
+    )
+    let confirm!: (response: AnswerQuestionResponse) => void
+    vi.mocked(answerQuestion).mockReturnValue(new Promise((resolve) => { confirm = resolve }))
+    await router.push(`/dashboard/${liveRoom.code}`)
+    await flushPromises()
+    vi.mocked(getQuestions).mockClear()
+
+    await button('Mark as Answered').trigger('click')
+    expect(wrapper.text()).toContain('Pending')
+    expect(button('Marking...').element.disabled).toBe(true)
+    await button('Marking...').trigger('click')
+    expect(answerQuestion).toHaveBeenCalledExactlyOnceWith(1)
+    vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]()
+    expect(getQuestions).not.toHaveBeenCalled()
+
+    status = 'answered'
+    confirm({ id: 1, status })
+    await flushPromises()
+    expect(getQuestions).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Answered')
+    expect(wrapper.text()).not.toContain('Mark as Answered')
+  })
+
+  it('refreshes after a removed-question conflict and handles live removals', async () => {
+    const liveRoom = room(1, 'Live')
+    vi.mocked(getMyRooms).mockResolvedValue([liveRoom])
+    vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+      filter === 'pending' ? [question(1, 2)] : [],
+    )
+    vi.mocked(answerQuestion).mockImplementationOnce(async () => {
+      vi.mocked(getQuestions).mockResolvedValue([])
+      throw { isAxiosError: true, response: { status: 409 } }
+    })
+    await router.push(`/dashboard/${liveRoom.code}`)
+    await flushPromises()
+    await button('Mark as Answered').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('no longer available')
+    expect(wrapper.text()).not.toContain('Question 1')
+    vi.mocked(getQuestions).mockResolvedValueOnce([question(2, 1)])
+    const changed = vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]
+    changed()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Question 2')
+    changed()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('Question 2')
   })
 
   it('disables the end confirmation while pending and lets the teacher retry after a failure', async () => {
@@ -450,5 +514,6 @@ describe('Student classroom navigation', () => {
     expect(endRoom).not.toHaveBeenCalled()
     expect(stopEnded).toHaveBeenCalledOnce()
     expect(stopRecovery).toHaveBeenCalledOnce()
+    expect(stopQuestions).toHaveBeenCalledOnce()
   })
 })
