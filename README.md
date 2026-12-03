@@ -152,6 +152,7 @@ Qualquer utilizador autenticado pode criar salas e fica dono delas: na sua sala 
 |---|---|---|---|
 | POST | `/api/sessions` | Cria uma sala. Corpo opcional `{ "name": "..." }` (máximo 100 caracteres); sem nome, fica `Sala <código>` | 201, 400, 401 |
 | GET | `/api/sessions` | Lista as salas de que o utilizador é dono, das mais recentes para as mais antigas | 200, 401 |
+| GET | `/api/sessions/{code}` | Detalhes de uma sala: `{ code, name, status, ownerName, anonymous }`. Vê o dono ou um participante da sessão mais recente, ativa ou encerrada | 200, 401, 403, 404 |
 | POST | `/api/sessions/{code}/start` | Inicia uma sessão nova (só o dono). Uma sala encerrada pode ser reaberta; se já houver uma sessão ativa, dá 409 | 200, 401, 403, 404, 409 |
 | POST | `/api/sessions/{code}/end` | Encerra a sessão ativa (só o dono). A sala pode ser reaberta com o `start` | 200, 401, 403, 404, 409 |
 | POST | `/api/sessions/{code}/join` | Entra na sessão ativa. Corpo obrigatório `{ "anonymous": true \| false }` | 200, 400, 401, 403, 404, 409 |
@@ -159,6 +160,7 @@ Qualquer utilizador autenticado pode criar salas e fica dono delas: na sua sala 
 - **Código da sala:** 6 dígitos (100000 a 999999). No frontend, usar `inputmode="numeric"` e `maxlength="6"` no campo do código.
 - **Estados:** `created` (ainda não foi iniciada) → `active` → `ended`, e uma sala `ended` volta a `active` com o `start`. Cada reabertura é uma sessão nova: os participantes e as dúvidas da sessão anterior não passam para a nova. O estado é calculado a partir das sessões. `POST /api/sessions`, `GET`, `start` e `end` devolvem `{ code, name, status, createdAt }`, com o `createdAt` em UTC (ISO 8601, com `Z`).
 - **Entrar (`join`):** o dono não pode entrar como participante (403) e sem sessão ativa a resposta é 409. A escolha de anonimato é obrigatória sempre que o aluno entra e pode mudar durante a sessão: chamar o `join` outra vez grava a escolha nova e devolve-a em `{ anonymous }`. Cada dúvida guarda a escolha que estava ativa quando foi criada, por isso mudar de opção não altera as dúvidas antigas.
+- **Detalhes (`GET /api/sessions/{code}`):** para a vista do aluno e o dashboard. O `anonymous` é a escolha atual do aluno e vem a `null` para o dono. Depois do `end`, o aluno continua a ver a sala, com `status: "ended"`. Se a sala foi reaberta, quem estava na sessão anterior leva 403 até voltar a fazer o `join`.
 - **Erros:** 403, 404 e 409 trazem `{ "message": "..." }`; 400 traz os erros de validação.
 
 ## Tempo real (SignalR)
@@ -181,7 +183,7 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 | `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos e saiu da lista |
 
 - **Anonimato:** o `author` vem a `null` quando a dúvida é anónima, para todos, incluindo o professor. O servidor é que o esconde; o frontend só mostra o que recebe.
-- **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
+- **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}` (se vier `ended`, a sala encerrou durante a quebra) e o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
 - Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 - **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
 
