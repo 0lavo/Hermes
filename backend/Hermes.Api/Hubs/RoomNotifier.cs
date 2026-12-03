@@ -1,3 +1,4 @@
+using Hermes.Api.Questions;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Hermes.Api.Hubs;
@@ -7,6 +8,12 @@ namespace Hermes.Api.Hubs;
 public interface IRoomNotifier
 {
     Task SessionEndedAsync(string code);
+
+    // Dúvida criada ou com os votos alterados. O payload é igual para todos os clientes da sala.
+    Task QuestionChangedAsync(string code, QuestionDto question);
+
+    // A dúvida ficou sem votos e saiu da lista.
+    Task QuestionRemovedAsync(string code, int id);
 }
 
 public class RoomNotifier : IRoomNotifier
@@ -20,4 +27,10 @@ public class RoomNotifier : IRoomNotifier
 
     public Task SessionEndedAsync(string code) =>
         _hub.Clients.Group(code).SendAsync("SessionEnded", new { code });
+
+    public Task QuestionChangedAsync(string code, QuestionDto question) =>
+        _hub.Clients.Group(code).SendAsync("QuestionChanged", question);
+
+    public Task QuestionRemovedAsync(string code, int id) =>
+        _hub.Clients.Group(code).SendAsync("QuestionRemoved", new { id });
 }
