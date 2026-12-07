@@ -52,13 +52,20 @@ Hermes/
    docker compose up -d
    ```
 
-   O ficheiro `.env` não vai para o Git. A base de dados fica disponível em `127.0.0.1:1433`.
-
-   A password definida em `MSSQL_SA_PASSWORD` tem de corresponder à utilizada na connection string do backend. Se for necessário utilizar uma configuração diferente, pode ser definida localmente através da variável de ambiente `ConnectionStrings__Default`.
+   Definir `MSSQL_SA_PASSWORD` no `.env` antes de arrancar o contentor: a password tem de cumprir a política do SQL Server (8 ou mais caracteres, com maiúsculas, minúsculas e números) e ser só desta máquina. O ficheiro `.env` não vai para o Git. A base de dados fica disponível em `127.0.0.1:1433`.
 
    Não colocar passwords reais em commits.
 
-3. Instalar as ferramentas do projeto e criar as tabelas:
+3. Guardar os segredos do backend fora do repositório (user secrets):
+
+   ```bash
+   dotnet user-secrets set "ConnectionStrings:Default" "Server=127.0.0.1,1433;Database=Hermes;User Id=sa;Password=<password do .env>;TrustServerCertificate=True" --project backend/Hermes.Api
+   dotnet user-secrets set "Jwt:Key" "$(openssl rand -base64 48)" --project backend/Hermes.Api
+   ```
+
+   Os valores ficam em `~/.microsoft/usersecrets/`, fora do repositório; o `appsettings.Development.json` não guarda segredos e a API não arranca sem eles. A chave JWT é gerada por cada developer: nunca reutilizar uma chave que já tenha estado no Git. Para outra configuração de base de dados existe também a variável de ambiente `ConnectionStrings__Default`.
+
+4. Instalar as ferramentas do projeto e criar as tabelas:
 
    ```bash
    cd backend
@@ -70,7 +77,7 @@ Hermes/
 
    Repetir o segundo comando sempre que alguém acrescentar uma migração (depois de um `git pull`).
 
-4. Compilar e correr a API (dentro de `backend/`):
+5. Compilar e correr a API (dentro de `backend/`):
 
    ```bash
    dotnet build
@@ -81,13 +88,13 @@ Hermes/
 
    A interface Swagger (apenas em desenvolvimento) fica em http://localhost:5187/swagger.
 
-5. Correr os testes (dentro de `backend/`):
+6. Correr os testes (dentro de `backend/`):
 
    ```bash
    dotnet test
    ```
 
-6. Iniciar o frontend (a partir da raiz do repositório):
+7. Iniciar o frontend (a partir da raiz do repositório):
 
    ```bash
    cd frontend
@@ -138,7 +145,7 @@ O Logout atual limpa a sessão no cliente, mas não revoga o JWT no servidor.
 
 Configuração (`backend/Hermes.Api`):
 
-- `Jwt:Key`: em desenvolvimento vem do `appsettings.Development.json`. Em produção tem de ser definida pela variável de ambiente `Jwt__Key` (mínimo 32 caracteres), senão a API não arranca.
+- `Jwt:Key`: em desenvolvimento vem dos user secrets do projeto (`dotnet user-secrets`, ver passo 3). Em produção tem de ser definida pela variável de ambiente `Jwt__Key` (mínimo 32 caracteres), senão a API não arranca.
 - `Google:ClientId` (em `appsettings.json`): Client ID do projeto Hermes no Google Cloud. Não é um segredo. Enquanto a aplicação estiver em modo de teste, apenas as contas autorizadas podem entrar com Google.
 - CORS: a API aceita pedidos do frontend em `http://localhost:5173`.
 
