@@ -8,17 +8,15 @@ public class ConfigurationSecretsTests
 {
     private static IConfiguration LoadSettings()
     {
+        var builder = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory);
         foreach (var name in new[] { "appsettings.json", "appsettings.Development.json" })
         {
             var path = Path.Combine(AppContext.BaseDirectory, name);
             Assert.True(File.Exists(path), $"{name} não foi copiado para a pasta de saída dos testes.");
+            builder.AddJsonFile(name);
         }
 
-        return new ConfigurationBuilder()
-            .SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json")
-            .AddJsonFile("appsettings.Development.json")
-            .Build();
+        return builder.Build();
     }
 
     [Fact]
