@@ -11,7 +11,8 @@ import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 
-import { QUESTION_MAX_LENGTH, useRoomQuestions } from '@/composables/useRoomQuestions'
+import { useRoomQuestions } from '@/composables/useRoomQuestions'
+import { QUESTION_MAX_LENGTH } from '@/questions/questionRules'
 import { getRoomDetails, type RoomDetails } from '@/services/roomService'
 import { useRoomLiveSync } from '@/composables/useRoomLiveSync'
 import { useAuthStore } from '@/stores/auth'
@@ -135,11 +136,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="min-h-dvh flex flex-col">
-    <!-- Cabeçalho -->
-    <HermesHeader>
+  <div class="student-room min-h-dvh flex flex-col">
+    <HermesHeader class="shrink-0">
+      <ThemeToggle />
       <BaseButton
-        variant="danger"
+        variant="secondary"
         class="shrink-0"
         @click="handleLeaveRoom"
       >
@@ -147,72 +148,60 @@ onBeforeUnmount(() => {
       </BaseButton>
     </HermesHeader>
 
-    <!-- Conteúdo principal -->
-    <main
-      class="w-full max-w-6xl mx-auto px-4 sm:px-6
-             pt-4 sm:pt-8 pb-6 flex-1"
-    >
-      <!-- Identificação da sala -->
-      <BaseCard v-if="roomError || connectionError" class="mb-4">
-        <p role="alert" class="text-sm text-red-500 mb-3">{{ roomError || connectionError }}</p>
+    <main class="room-content flex w-full max-w-4xl flex-1 flex-col mx-auto px-4 sm:px-6 py-4 sm:py-5">
+      <BaseCard v-if="roomError || connectionError" class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 p-3!">
+        <p role="alert" class="text-sm font-medium text-pen">{{ roomError || connectionError }}</p>
         <BaseButton variant="secondary" :disabled="checkingSession" @click="syncRoom(true)">
           Try again
         </BaseButton>
       </BaseCard>
-      <p v-else-if="!room" role="status">Loading classroom...</p>
+      <p v-else-if="!room" role="status" class="text-sm text-muted">Loading classroom...</p>
 
-      <RoomHeader v-if="room" :name="room.name" :code="room.code">
+      <RoomHeader v-if="room" :name="room.name" :code="room.code" inline-actions class="shrink-0">
         <div
           role="group"
           aria-label="Room options"
-          class="flex flex-wrap items-center justify-end gap-x-3 gap-y-2"
+          class="flex items-center justify-between gap-3 rounded-lg border border-rule bg-panel py-1.5 pl-3.5 pr-1.5 sm:justify-end"
         >
-          <p aria-live="polite" class="text-sm text-slate-600 dark:text-slate-300">
+          <p aria-live="polite" class="text-sm text-muted">
             Identity:
-            {{ room.anonymous ? 'Anonymous' : 'Visible' }}
+            <span class="font-semibold text-ink">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
           </p>
           <BaseButton
-            variant="secondary"
+            variant="ghost"
+            size="sm"
             aria-label="Change identity"
+            class="text-biro!"
             :disabled="checkingSession || isSubmitting"
             @click="isIdentityOpen = true"
           >
             Change
           </BaseButton>
-          <ThemeToggle />
         </div>
       </RoomHeader>
 
-      <!-- Lista de dúvidas -->
-      <section v-if="room" aria-labelledby="questions-heading">
-        <div class="flex items-center justify-between gap-3 mb-4">
-          <h2
-            id="questions-heading"
-            class="text-lg sm:text-xl font-semibold"
-          >
+      <section v-if="room" aria-labelledby="questions-heading" class="room-questions flex flex-1 flex-col">
+        <div class="flex shrink-0 items-baseline justify-between gap-3 mb-2">
+          <h2 id="questions-heading" class="text-lg sm:text-xl font-bold text-ink">
             Class questions
           </h2>
-
-          <span class="text-sm text-slate-500 dark:text-slate-400">
+          <span class="text-sm text-muted tabular-nums">
             {{ sortedQuestions.length }} questions
           </span>
         </div>
 
-        <!-- Carregamento inicial -->
         <p
           v-if="(checkingSession || isLoading) && sortedQuestions.length === 0"
           role="status"
-          class="text-sm text-slate-500 dark:text-slate-400"
+          class="text-sm text-muted"
         >
           Loading questions...
         </p>
 
-        <!-- Erro de carregamento -->
         <BaseCard v-if="loadError" class="mb-4">
-          <p role="alert" class="text-sm text-red-500 mb-3">
+          <p role="alert" class="text-sm font-medium text-pen mb-3">
             {{ loadError }}
           </p>
-
           <BaseButton
             variant="secondary"
             :disabled="isLoading"
@@ -222,7 +211,6 @@ onBeforeUnmount(() => {
           </BaseButton>
         </BaseCard>
 
-        <!-- Estado vazio -->
         <BaseCard
           v-if="
             !checkingSession &&
@@ -230,22 +218,25 @@ onBeforeUnmount(() => {
             !loadError &&
             sortedQuestions.length === 0
           "
-          class="text-center"
+          class="py-8 text-center"
         >
-          <p class="font-semibold">
+          <p class="font-semibold text-ink">
             No questions yet
           </p>
-
-          <p class="text-sm text-slate-500 dark:text-slate-400 mt-2">
+          <p class="text-sm text-muted mt-2">
             Be the first to ask a question.
           </p>
         </BaseCard>
 
         <!-- Scroll independente -->
-        <div
+        <TransitionGroup
           v-if="sortedQuestions.length > 0"
-          class="flex flex-col gap-3 overflow-y-auto
-                 max-h-[30dvh] sm:max-h-[50dvh] pr-2 pb-2"
+          tag="div"
+          move-class="transition-transform duration-200 ease-out"
+          class="question-list relative max-h-[45dvh] divide-y divide-rule overflow-y-auto rounded-xl border border-rule bg-panel"
+          role="region"
+          aria-labelledby="questions-heading"
+          tabindex="0"
           :aria-busy="isLoading"
         >
           <StudentQuestionCard
@@ -261,23 +252,22 @@ onBeforeUnmount(() => {
             :status="question.status"
             @vote="toggleVote(question.id)"
           />
-        </div>
+        </TransitionGroup>
       </section>
     </main>
 
     <!-- Formulário de submissão -->
     <footer
       v-if="room"
-      class="border-t border-slate-200 dark:border-slate-700
-             bg-white/80 dark:bg-slate-900/80 backdrop-blur-md"
+      class="shrink-0 border-t border-rule bg-panel"
     >
       <form
-        class="max-w-6xl mx-auto px-4 py-4 flex flex-col gap-3 sm:px-6 sm:py-5 sm:gap-4"
+        class="max-w-4xl mx-auto px-4 py-3 flex flex-col gap-2 sm:px-6 sm:py-4"
         @submit.prevent="handleSubmit"
       >
         <label
           for="question-text"
-          class="text-base sm:text-lg font-semibold"
+          class="text-base sm:text-lg font-bold text-ink"
         >
           What's on your mind?
         </label>
@@ -286,30 +276,28 @@ onBeforeUnmount(() => {
           <textarea
             id="question-text"
             v-model="draft"
-            rows="3"
+            rows="2"
             :maxlength="QUESTION_MAX_LENGTH"
             placeholder="Type your question here..."
             :disabled="isSubmitting"
-            class="w-full resize-y min-h-24 rounded-xl
-                   border border-slate-300 dark:border-slate-700
-                   bg-white dark:bg-slate-800
-                   px-4 py-3 text-sm
-                   focus:outline-none focus:ring-2
-                   focus:ring-primary
+            class="block w-full resize-y min-h-18 max-h-[25dvh] rounded-lg border border-rule-strong bg-panel
+                   px-3.5 py-3 text-[15px] text-ink placeholder:text-muted
+                   transition-colors duration-150
+                   focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20
                    disabled:opacity-60"
           ></textarea>
 
-          <p class="text-right text-xs text-slate-500 mt-1">
-            {{ draft.length }} / {{ QUESTION_MAX_LENGTH }}
-          </p>
+          <div class="mt-1 flex items-center justify-between gap-3 text-xs text-muted">
+            <span>{{ room.anonymous ? 'Posting anonymously' : 'Posting with your name' }}</span>
+            <span class="tabular-nums">{{ draft.length }} / {{ QUESTION_MAX_LENGTH }}</span>
+          </div>
         </div>
 
         <!-- Erros de submissão ou votação -->
         <p
           v-if="actionError"
           role="alert"
-          class="rounded-lg bg-red-50 dark:bg-red-950/50
-                 text-red-600 dark:text-red-300 p-3 text-sm"
+          class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen"
         >
           {{ actionError }}
         </p>
@@ -336,3 +324,20 @@ onBeforeUnmount(() => {
     />
   </div>
 </template>
+
+<style scoped>
+@media (min-width: 64rem) and (min-height: 37.5rem) {
+  .student-room {
+    height: 100dvh;
+  }
+
+  .room-content,
+  .room-questions {
+    min-height: 0;
+  }
+
+  .question-list {
+    max-height: 100%;
+  }
+}
+</style>

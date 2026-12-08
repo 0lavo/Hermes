@@ -1,35 +1,23 @@
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
 
 const isDark = ref(false)
 
+function applyTheme(dark: boolean) {
+  isDark.value = dark
+  document.documentElement.classList.toggle('dark', dark)
+}
+
+export function initializeTheme() {
+  const saved = localStorage.getItem('hermes-theme')
+  applyTheme(saved === null ? window.matchMedia('(prefers-color-scheme: dark)').matches : saved === 'dark')
+}
+
 export function useTheme() {
-  const applyTheme = (dark: boolean) => {
-    isDark.value = dark
-    if (dark) {
-      document.documentElement.classList.add('dark')
-      localStorage.setItem('hermes-theme', 'dark')
-    } else {
-      document.documentElement.classList.remove('dark')
-      localStorage.setItem('hermes-theme', 'light')
-    }
-  }
-
-  const toggleTheme = () => {
-    applyTheme(!isDark.value)
-  }
-
-  onMounted(() => {
-    const saved = localStorage.getItem('hermes-theme')
-    if (saved) {
-      applyTheme(saved === 'dark')
-    } else {
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-      applyTheme(prefersDark)
-    }
-  })
-
   return {
     isDark,
-    toggleTheme,
+    toggleTheme() {
+      applyTheme(!isDark.value)
+      localStorage.setItem('hermes-theme', isDark.value ? 'dark' : 'light')
+    },
   }
 }

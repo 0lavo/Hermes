@@ -81,7 +81,11 @@ describe('Student classroom navigation', () => {
     vi.mocked(onRoomQuestionsChanged).mockReturnValue(stopQuestions)
     await router.replace('/app')
     wrapper = mount(App, {
-      global: { plugins: [createPinia(), router], stubs: { teleport: true, ThemeToggle: true } },
+      global: {
+        plugins: [createPinia(), router],
+        // O TransitionGroup real mantém o <ul> > <li> do dashboard.
+        stubs: { teleport: true, ThemeToggle: true, 'transition-group': false },
+      },
     })
   })
 
@@ -95,6 +99,61 @@ describe('Student classroom navigation', () => {
     if (!found) throw new Error(`Missing button: ${label}`)
     return found
   }
+
+  it('lets visitors use the homepage demo with the classroom question rules', async () => {
+    auth.authenticated = false
+    await router.push('/')
+    await flushPromises()
+
+    const form = wrapper.get('form:has(#quick-question-input)')
+    const input = wrapper.get<HTMLInputElement>('#quick-question-input')
+    const cards = () => wrapper.findAllComponents(StudentQuestionCard)
+    const valid = 'a'.repeat(500)
+
+    expect(input.element.maxLength).toBe(500)
+    const initialCards = cards()
+    expect(initialCards[initialCards.length - 1]?.get('button').element.disabled).toBe(true)
+    const firstVote = cards()[0]!.get('button')
+    expect(firstVote.attributes('aria-pressed')).toBe('true')
+    await firstVote.trigger('click')
+    expect(cards()[0]?.props('votes')).toBe(12)
+    await firstVote.trigger('click')
+    expect(cards()[0]?.props('votes')).toBe(13)
+
+    for (const invalid of ['', '   ', valid + 'a']) {
+      await input.setValue(invalid)
+      await form.trigger('submit')
+      expect(cards()).toHaveLength(4)
+    }
+
+    await input.setValue(valid)
+    await form.trigger('submit')
+    expect(input.element.value).toBe('')
+    await input.setValue('Another question')
+    await form.trigger('submit')
+
+    expect(cards().map((card) => card.props('votes'))).toEqual([13, 8, 5, 1, 1, 7])
+    const submitted = cards()[3]!
+    expect(submitted.props('question')).toBe(valid)
+    expect(submitted.text()).toContain('Anonymous to peers')
+    expect(cards()[4]?.props('question')).toBe('Another question')
+    await submitted.get('button').trigger('click')
+    expect(cards().some((card) => card.props('question') === valid)).toBe(false)
+    expect(getQuestions).not.toHaveBeenCalled()
+    expect(joinRoomGroup).not.toHaveBeenCalled()
+
+    await button('Login').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('login')
+  })
+
+  it('opens My Rooms from the homepage header when authenticated', async () => {
+    await router.push('/')
+    await flushPromises()
+    await button('My Rooms').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.name).toBe('MyRooms')
+  })
 
   function roomTitles() {
     return wrapper.findAll('h3')
@@ -290,9 +349,9 @@ describe('Student classroom navigation', () => {
     expect(cards().map((card) => card.props('question'))).toEqual(['Question 2', 'Question 1'])
     const answered = cards()[1]!
     expect(answered.props('votes')).toBe(5)
-    expect(answered.classes()).toContain('opacity-90')
-    expect(answered.get('.bg-emerald-100').text()).toBe('Answered')
-    expect(answered.get('.bg-emerald-100').find('svg').exists()).toBe(true)
+    expect(answered.attributes('data-status')).toBe('answered')
+    expect(answered.text()).toContain('Answered')
+    expect(answered.classes()).toEqual(expect.arrayContaining(['bg-panel-2', 'border-l-live']))
     expect(answered.get('button').element.disabled).toBe(true)
   })
 
@@ -454,6 +513,7 @@ describe('Student classroom navigation', () => {
     const cards = wrapper.findAllComponents(StudentQuestionCard)
     expect(cards.map((card) => card.props('question'))).toEqual(['Question 2', 'Question 1'])
     expect(cards[1]?.text()).toContain('Answered')
+    expect(cards[1]?.classes()).toEqual(expect.arrayContaining(['bg-panel-2', 'border-l-live']))
     expect(cards[1]?.find('button').exists()).toBe(false)
   })
 

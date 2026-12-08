@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import axios from 'axios'
+import { compareQuestions, QUESTION_MAX_LENGTH } from '@/questions/questionRules'
 
 import {
   getQuestions,
@@ -9,8 +10,6 @@ import {
   answerQuestion,
   type QuestionItem,
 } from '@/services/questionService'
-
-export const QUESTION_MAX_LENGTH = 500
 
 export function useRoomQuestions(code: string) {
   const questions = ref<QuestionItem[]>([])
@@ -32,15 +31,7 @@ export function useRoomQuestions(code: string) {
   let disposed = false
 
   // Mostrar primeiro as pendentes e ordenar cada estado por votos e antiguidade.
-  const sortedQuestions = computed(() =>
-    [...questions.value].sort(
-      (a, b) =>
-        Number(a.status === 'answered') - Number(b.status === 'answered') ||
-        b.votes - a.votes ||
-        Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
-        a.id - b.id,
-    ),
-  )
+  const sortedQuestions = computed(() => [...questions.value].sort(compareQuestions))
 
   const pendingQuestions = computed(() =>
     sortedQuestions.value.filter(

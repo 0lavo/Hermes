@@ -162,6 +162,15 @@ onBeforeUnmount(() => {
 <template>
   <div class="flex min-h-dvh flex-col">
     <HermesHeader>
+      <ThemeToggle />
+      <BaseButton
+        variant="secondary"
+        class="shrink-0 max-sm:hidden!"
+        :disabled="leaving"
+        @click="returnToMyRooms"
+      >
+        My Rooms
+      </BaseButton>
       <BaseButton
         variant="danger"
         class="shrink-0"
@@ -172,16 +181,25 @@ onBeforeUnmount(() => {
       </BaseButton>
     </HermesHeader>
 
-    <main class="mx-auto w-full max-w-6xl flex-1 px-4 pb-6 pt-4 sm:px-6 sm:pt-8">
+    <main class="mx-auto w-full max-w-6xl flex-1 px-4 pb-8 pt-6 sm:px-6 sm:pt-10">
       <RoomHeader v-if="room" :name="room.name" :code="room.code">
-        <ThemeToggle class="justify-self-end" />
+        <template #meta>
+          <p class="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[15px] text-muted tabular-nums">
+            <span class="inline-flex items-center gap-1.5 font-semibold text-live">
+              <span class="h-2 w-2 rounded-full bg-live animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+              Live
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{{ sortedQuestions.length }} {{ sortedQuestions.length === 1 ? 'question' : 'questions' }} · by votes</span>
+          </p>
+        </template>
       </RoomHeader>
 
-      <p v-if="roomLoading" role="status" class="text-sm text-slate-600 dark:text-slate-300">
+      <p v-if="roomLoading" role="status" class="text-sm text-muted">
         Loading classroom...
       </p>
       <BaseCard v-else-if="roomError">
-        <p role="alert" class="mb-3 text-sm text-red-700 dark:text-red-300">{{ roomError }}</p>
+        <p role="alert" class="mb-3 text-sm font-medium text-pen">{{ roomError }}</p>
         <div class="flex flex-wrap gap-2">
           <BaseButton variant="secondary" @click="syncRoom(true)">Try again</BaseButton>
           <BaseButton variant="secondary" @click="returnToMyRooms">My Rooms</BaseButton>
@@ -189,39 +207,42 @@ onBeforeUnmount(() => {
       </BaseCard>
 
       <section v-else-if="room && !leaving" aria-labelledby="questions-heading">
-        <h2 id="questions-heading" class="mb-4 text-lg font-semibold sm:text-xl">
-          Class questions
-        </h2>
+        <h2 id="questions-heading" class="sr-only">Class questions</h2>
         <BaseCard v-if="connectionError" class="mb-4">
-          <p role="status" class="mb-3 text-sm">{{ connectionError }}</p>
+          <p role="status" class="mb-3 text-sm text-graphite">{{ connectionError }}</p>
           <BaseButton variant="secondary" @click="syncRoom(true)">Reconnect</BaseButton>
         </BaseCard>
         <p
           v-if="isLoading && !sortedQuestions.length"
           role="status"
-          class="text-sm text-slate-600 dark:text-slate-300"
+          class="text-sm text-muted"
         >
           Loading questions...
         </p>
         <BaseCard v-if="loadError" class="mb-4">
-          <p role="alert" class="mb-3 text-sm text-red-700 dark:text-red-300">{{ loadError }}</p>
+          <p role="alert" class="mb-3 text-sm font-medium text-pen">{{ loadError }}</p>
           <BaseButton variant="secondary" :disabled="isLoading" @click="refreshQuestions">
             Try again
           </BaseButton>
         </BaseCard>
-        <BaseCard v-if="!isLoading && !loadError && !sortedQuestions.length" class="text-center">
-          <p class="font-semibold">No questions yet</p>
+        <BaseCard v-if="!isLoading && !loadError && !sortedQuestions.length" class="py-12 text-center">
+          <p class="text-lg font-semibold text-ink">No questions yet</p>
+          <p class="mt-2 text-sm text-muted">Students join with code</p>
+          <p class="mt-1 text-6xl font-extrabold tracking-[0.08em] text-biro tabular-nums sm:text-7xl">{{ room.code }}</p>
+          <p class="mx-auto mt-3 max-w-md text-sm text-muted">
+            Their questions appear here, ranked by votes.
+          </p>
         </BaseCard>
-        <p v-if="actionError" role="alert" class="mb-4 text-sm text-red-700 dark:text-red-300">
+        <p v-if="actionError" role="alert" class="mb-4 text-sm font-medium text-pen">
           {{ actionError }}
         </p>
-        <ul
+        <TransitionGroup
           v-if="sortedQuestions.length"
+          tag="ul"
+          move-class="transition-transform duration-200 ease-out"
           aria-labelledby="questions-heading"
           :aria-busy="isLoading"
-          tabindex="0"
-          class="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto rounded-xl pb-2 pr-2
-                 focus-visible:outline-2 focus-visible:outline-indigo-500"
+          class="divide-y divide-rule rounded-xl border border-rule bg-panel [&>li:first-child>div]:rounded-t-xl [&>li:last-child>div]:rounded-b-xl"
         >
           <li v-for="question in sortedQuestions" :key="question.id">
             <StudentQuestionCard
@@ -246,7 +267,7 @@ onBeforeUnmount(() => {
               </template>
             </StudentQuestionCard>
           </li>
-        </ul>
+        </TransitionGroup>
       </section>
     </main>
 
