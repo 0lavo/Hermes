@@ -17,8 +17,14 @@ builder.Services.AddOpenApi(options => options.AddDocumentTransformer<BearerSecu
 // Nos testes de integração (ambiente "Testing") a base de dados é substituída por uma em memória.
 if (!builder.Environment.IsEnvironment("Testing"))
 {
-    builder.Services.AddDbContext<HermesDbContext>(options =>
-        options.UseSqlServer(builder.Configuration.GetConnectionString("Default")));
+    var connectionString = builder.Configuration.GetConnectionString("Default");
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        throw new InvalidOperationException(
+            "ConnectionStrings:Default em falta. Em desenvolvimento definir com `dotnet user-secrets set`; em produção com a variável de ambiente ConnectionStrings__Default.");
+    }
+
+    builder.Services.AddDbContext<HermesDbContext>(options => options.UseSqlServer(connectionString));
 }
 
 // --- Autenticação (JWT) ---

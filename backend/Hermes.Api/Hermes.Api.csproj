@@ -4,6 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Segredos de desenvolvimento (Jwt:Key, ConnectionStrings:Default) ficam nos user secrets, fora do repositório. -->
+    <UserSecretsId>hermes-api-desenvolvimento</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
