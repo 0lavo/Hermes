@@ -140,9 +140,9 @@ Não há perfil Professor/Aluno: qualquer utilizador autenticado pode criar sala
 
 | Método | Caminho | Descrição | Respostas |
 |---|---|---|---|
-| POST | `/api/auth/register` | Registo com nome, email e password (mínimo 8 caracteres) | 201, 400, 409 |
-| POST | `/api/auth/login` | Login com email e password | 200, 401 |
-| POST | `/api/auth/google` | Login com Google (`{ "idToken": "..." }`) | 200, 201, 400, 401, 409 |
+| POST | `/api/auth/register` | Registo com nome, email e password (mínimo 8 caracteres) | 201, 400, 409, 429 |
+| POST | `/api/auth/login` | Login com email e password | 200, 401, 429 |
+| POST | `/api/auth/google` | Login com Google (`{ "idToken": "..." }`) | 200, 201, 400, 401, 409, 429 |
 | GET | `/api/auth/me` | Obtém os dados do utilizador autenticado | 200, 401 |
 | POST | `/api/auth/logout` | Termina a sessão do lado do cliente; exige token | 204, 401 |
 
@@ -151,6 +151,8 @@ As respostas de sucesso do Login e Registo trazem `{ user, token }`. O JWT segue
 O endpoint `/api/auth/me` permite ao frontend validar o JWT e recuperar os dados do utilizador.
 
 O Logout atual limpa a sessão no cliente, mas não revoga o JWT no servidor.
+
+**Limite de tentativas:** os três endpoints de autenticação usam as políticas de rate limiting nativas do ASP.NET Core, uma partição por IP do cliente e limite por endpoint: `auth-login` 5 pedidos por 60 s, `auth-register` 5 por 300 s e `auth-google` 10 por 60 s. Acima do limite a resposta é `429 Too Many Requests` com `{ "message": "..." }` e o cabeçalho `Retry-After`. Esgotar o limite de um endpoint não afeta os outros (nem `/api/auth/me`). Os valores estão na secção `RateLimiting` do `appsettings.json`.
 
 Configuração (`backend/Hermes.Api`):
 

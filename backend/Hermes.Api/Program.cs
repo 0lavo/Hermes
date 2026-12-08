@@ -76,6 +76,9 @@ builder.Services
 builder.Services.AddAuthorization();
 builder.Services.AddSignalR();
 
+// --- Rate limiting dos endpoints de login, registo e Google (issue #28) ---
+builder.Services.AddAuthRateLimiting(builder.Configuration);
+
 // --- CORS: frontend Vue em desenvolvimento (Vite) ---
 builder.Services.AddCors(options =>
 {
@@ -101,6 +104,9 @@ else
 }
 
 app.UseCors("Frontend");
+
+// Antes da autenticação: um pedido rejeitado não chega a validar o JWT.
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();

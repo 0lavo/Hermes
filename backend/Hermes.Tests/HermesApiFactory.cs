@@ -33,6 +33,17 @@ public class HermesApiFactory : WebApplicationFactory<Program>
             // Troca a validação real da Google pela simulada.
             services.RemoveAll<IGoogleTokenValidator>();
             services.AddSingleton<IGoogleTokenValidator>(Google);
+
+            services.Configure<RateLimitOptions>(ConfigureRateLimits);
         });
+    }
+
+    // Os testes existentes fazem muitos registos (29 numa só classe): limites largos por omissão.
+    // Os testes de rate limiting derivam desta fábrica e apertam os limites.
+    protected virtual void ConfigureRateLimits(RateLimitOptions limits)
+    {
+        limits.Login = new AuthEndpointRateLimit(1000, 60);
+        limits.Register = new AuthEndpointRateLimit(1000, 60);
+        limits.Google = new AuthEndpointRateLimit(1000, 60);
     }
 }
