@@ -21,11 +21,11 @@ async function handleLogout() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-white">
+  <div class="min-h-screen">
     <!-- Cabeçalho -->
-    <header class="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+    <header class="border-b border-rule bg-panel">
       <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-4 sm:px-6">
-        <RouterLink to="/" class="text-2xl font-extrabold tracking-tight">
+        <RouterLink to="/" class="rounded-sm text-[28px] leading-none font-extrabold tracking-tight text-biro">
           hermes
         </RouterLink>
 
@@ -38,10 +38,9 @@ async function handleLogout() {
     <main class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <!-- Boas-vindas e ações -->
       <section
-        class="flex flex-col gap-6 border-b border-slate-200 pb-8
-               dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between"
+        class="flex flex-col gap-6 border-b border-rule pb-8 sm:flex-row sm:items-center sm:justify-between"
       >
-        <h1 class="text-3xl font-extrabold tracking-tight sm:text-4xl">
+        <h1 class="text-3xl font-bold tracking-tight text-ink sm:text-4xl">
           Olá, {{ authStore.user?.name }}.
         </h1>
 

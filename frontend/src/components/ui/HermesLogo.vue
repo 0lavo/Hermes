@@ -8,7 +8,7 @@ const authStore = useAuthStore()
   <RouterLink
     :to="{ name: authStore.isAuthenticated ? 'MyRooms' : 'home' }"
     :aria-label="authStore.isAuthenticated ? 'My Rooms' : 'Hermes homepage'"
-    class="text-3xl font-extrabold tracking-tight text-[#4f46e5] dark:text-indigo-400 select-none"
+    class="rounded-sm text-[28px] leading-none font-extrabold tracking-tight text-biro select-none"
   >
     hermes
   </RouterLink>

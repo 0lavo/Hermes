@@ -81,7 +81,11 @@ describe('Student classroom navigation', () => {
     vi.mocked(onRoomQuestionsChanged).mockReturnValue(stopQuestions)
     await router.replace('/app')
     wrapper = mount(App, {
-      global: { plugins: [createPinia(), router], stubs: { teleport: true, ThemeToggle: true } },
+      global: {
+        plugins: [createPinia(), router],
+        // O TransitionGroup real mantém o <ul> > <li> do dashboard.
+        stubs: { teleport: true, ThemeToggle: true, 'transition-group': false },
+      },
     })
   })
 
@@ -290,9 +294,9 @@ describe('Student classroom navigation', () => {
     expect(cards().map((card) => card.props('question'))).toEqual(['Question 2', 'Question 1'])
     const answered = cards()[1]!
     expect(answered.props('votes')).toBe(5)
-    expect(answered.classes()).toContain('opacity-90')
-    expect(answered.get('.bg-emerald-100').text()).toBe('Answered')
-    expect(answered.get('.bg-emerald-100').find('svg').exists()).toBe(true)
+    expect(answered.attributes('data-status')).toBe('answered')
+    expect(answered.text()).toContain('Answered')
+    expect(answered.find('[data-tick]').exists()).toBe(true)
     expect(answered.get('button').element.disabled).toBe(true)
   })
 

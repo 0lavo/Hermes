@@ -459,31 +459,28 @@ onMounted(() => {
 </script>
 
 <template>
-  <main class="min-h-screen pb-14 sm:pb-16 text-slate-900 dark:text-slate-100">
-    <!-- Top Bar -->
+  <main class="min-h-screen pb-14 sm:pb-16">
     <HermesHeader>
       <ThemeToggle />
 
       <BaseButton
         type="button"
-        variant="danger"
-        size="sm"
+        variant="secondary"
         @click="handleLogout"
       >
         Logout
       </BaseButton>
     </HermesHeader>
 
-    <div class="max-w-6xl mx-auto px-6 pt-6 sm:pt-8">
-      <!-- Greeting & Primary Actions -->
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 pt-8 sm:pt-12">
       <div
-        class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-7 sm:mb-8"
+        class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-8 sm:mb-10"
       >
-        <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+        <h1 class="text-[28px] sm:text-4xl font-bold tracking-tight text-ink">
           Hello, {{ firstName }}.
         </h1>
 
-        <div class="flex flex-col sm:flex-row gap-2.5 sm:gap-3 w-full sm:w-auto">
+        <div class="flex flex-col sm:flex-row gap-2.5 w-full sm:w-auto">
           <BaseButton
             type="button"
             variant="secondary"
@@ -498,7 +495,10 @@ onMounted(() => {
             class="w-full sm:w-auto"
             @click="openCreateModal"
           >
-            + Create a room
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            Create a room
           </BaseButton>
         </div>
       </div>
@@ -506,51 +506,49 @@ onMounted(() => {
       <p
         v-if="errorMessage"
         role="alert"
-        class="mb-6 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/50 px-4 py-3 text-sm font-medium text-red-700 dark:text-red-300"
+        class="mb-6 rounded-lg bg-pen-soft px-4 py-3 text-sm font-medium text-pen"
       >
         {{ errorMessage }}
       </p>
 
-      <!-- Active / Ready Rooms Grid -->
-      <section aria-labelledby="my-rooms-heading" class="mb-10 sm:mb-12">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+      <!-- Salas ativas e prontas -->
+      <section aria-labelledby="my-rooms-heading" class="mb-12 sm:mb-16">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
           <h2
             id="my-rooms-heading"
-            class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white"
+            class="text-lg sm:text-xl font-bold text-ink"
           >
             My Rooms
           </h2>
 
-          <div class="flex items-center gap-2 w-full sm:w-auto">
-            <select
-              id="room-filter"
-              name="roomFilter"
-              v-model="roomFilter"
-              aria-label="Filter rooms"
-              class="w-full sm:w-auto min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              <option value="all">All rooms ({{ allActivePool.length }})</option>
-              <option value="Live">Live (Active)</option>
-            </select>
-          </div>
+          <select
+            id="room-filter"
+            name="roomFilter"
+            v-model="roomFilter"
+            aria-label="Filter rooms"
+            class="w-full sm:w-auto min-h-10 rounded-lg border border-rule-strong bg-panel px-3 py-2 text-sm font-medium text-ink focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
+          >
+            <option value="all">All rooms ({{ allActivePool.length }})</option>
+            <option value="Live">Live (Active)</option>
+          </select>
         </div>
 
-        <p v-if="isLoading" class="text-sm font-medium text-slate-600 dark:text-slate-300">
+        <p v-if="isLoading" role="status" class="text-sm text-muted">
           Loading rooms...
         </p>
 
         <BaseCard
           v-else-if="activeRooms.length === 0"
-          class="text-center"
+          class="py-10 text-center"
         >
-          <p class="text-sm font-medium text-slate-600 dark:text-slate-300">
+          <p class="text-sm font-medium text-muted">
             No active or ready rooms available.
           </p>
         </BaseCard>
 
         <div
           v-else
-          class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6"
+          class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
         >
           <BaseCard
             v-for="room in visibleRooms"
@@ -559,46 +557,32 @@ onMounted(() => {
             class="flex flex-col justify-between gap-5"
           >
             <div>
-              <!-- Status Badge & Explicit Active Indicator -->
-              <div class="flex items-center justify-between gap-2 mb-3">
-                <BaseBadge
-                  :variant="normalizeStatus(room.status) === 'Live' ? 'live' : 'ready'"
-                  :dot="true"
-                >
-                  {{ normalizeStatus(room.status) === 'Live' ? 'Live · Active' : 'Ready' }}
-                </BaseBadge>
+              <BaseBadge
+                :variant="normalizeStatus(room.status) === 'Live' ? 'live' : 'ready'"
+                :dot="true"
+              >
+                {{ normalizeStatus(room.status) === 'Live' ? 'Live · Active' : 'Ready' }}
+              </BaseBadge>
 
-                <span
-                  v-if="normalizeStatus(room.status) === 'Live'"
-                  class="text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400"
-                >
-                  Session active
-                </span>
-              </div>
-
-              <!-- Room Title & Optional Description -->
-              <h3 class="text-lg font-bold text-slate-900 dark:text-white leading-snug break-words">
+              <h3 class="mt-3 text-lg font-bold text-ink leading-snug break-words">
                 {{ room.name }}
               </h3>
               <p
                 v-if="getRoomDescription(room)"
-                class="text-xs font-medium text-slate-600 dark:text-slate-300 mt-1 break-words"
+                class="text-sm text-muted mt-1 break-words"
               >
                 {{ getRoomDescription(room) }}
               </p>
 
-              <!-- Room Code Box -->
               <div
-                class="mt-4 rounded-xl bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 flex items-center justify-between gap-3"
+                class="mt-4 flex items-end justify-between gap-3 border-t border-rule pt-4"
               >
                 <div class="min-w-0">
-                  <span
-                    class="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400"
-                  >
-                    ROOM CODE
+                  <span class="block text-xs font-semibold text-muted">
+                    Room code
                   </span>
                   <span
-                    class="font-mono text-sm sm:text-base font-bold tracking-wider text-slate-900 dark:text-white truncate block"
+                    class="block truncate text-2xl font-bold tracking-[0.08em] text-biro tabular-nums"
                   >
                     {{ room.code }}
                   </span>
@@ -606,7 +590,7 @@ onMounted(() => {
 
                 <BaseButton
                   type="button"
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   class="shrink-0"
                   @click="handleCopyCode(room)"
@@ -616,7 +600,6 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- Card Actions -->
             <div class="flex flex-col gap-2">
               <BaseButton
                 v-if="normalizeStatus(room.status) === 'Live'"
@@ -630,50 +613,56 @@ onMounted(() => {
               <BaseButton
                 v-else
                 type="button"
-                variant="slate"
+                variant="primary"
                 block
                 @click="requestStartRoom(room)"
               >
                 Start
               </BaseButton>
 
-              <BaseButton
-                v-if="normalizeStatus(room.status) === 'Live'"
-                type="button"
-                variant="danger"
-                block
-                @click="requestEndRoom(room)"
-              >
-                End room
-              </BaseButton>
+              <div class="flex flex-wrap gap-2">
+                <BaseButton
+                  v-if="normalizeStatus(room.status) === 'Live'"
+                  type="button"
+                  variant="warning"
+                  size="sm"
+                  class="flex-1 whitespace-nowrap"
+                  @click="requestEndRoom(room)"
+                >
+                  End room
+                </BaseButton>
 
-              <BaseButton
-                type="button"
-                variant="secondary"
-                block
-                @click="router.push(`/rooms/${room.code}/history`)"
-              >
-                View history
-              </BaseButton>
+                <BaseButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  class="flex-1 whitespace-nowrap"
+                  :disabled="true"
+                  title="Coming soon (requires backend history support)"
+                  @click="router.push(`/rooms/${room.code}/history`)"
+                >
+                  View history
+                </BaseButton>
 
-              <BaseButton
-                type="button"
-                variant="ghost"
-                block
-                :disabled="true"
-                title="Coming soon (requires backend archive support)"
-                @click="requestArchiveRoom()"
-              >
-                Archive
-              </BaseButton>
+                <BaseButton
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="flex-1 whitespace-nowrap"
+                  :disabled="true"
+                  title="Coming soon (requires backend archive support)"
+                  @click="requestArchiveRoom()"
+                >
+                  Archive
+                </BaseButton>
+              </div>
             </div>
           </BaseCard>
         </div>
 
         <div v-if="!isLoading && activeRooms.length > roomPreviewLimit" class="mt-5 flex justify-center">
           <BaseButton
-            variant="primary"
-            size="lg"
+            variant="secondary"
             class="w-full sm:w-auto sm:min-w-48"
             :aria-expanded="showAllRooms"
             @click="showAllRooms = !showAllRooms"
@@ -683,30 +672,35 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- Archives Section -->
+      <!-- Arquivo -->
       <section aria-labelledby="archives-heading">
         <div
-          class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-5"
+          class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 sm:gap-4 mb-4"
         >
           <div>
-            <h2
-              id="archives-heading"
-              class="text-lg sm:text-xl font-bold text-slate-900 dark:text-white"
-            >
-              Archives
-            </h2>
-            <p class="text-xs font-medium text-slate-600 dark:text-slate-300 mt-0.5">
+            <div class="flex items-center gap-2">
+              <h2
+                id="archives-heading"
+                class="text-lg sm:text-xl font-bold text-ink"
+              >
+                Archives
+              </h2>
+              <BaseBadge variant="tag">Coming soon</BaseBadge>
+            </div>
+            <p class="text-sm text-muted mt-0.5">
               Archived rooms and past session history
             </p>
           </div>
 
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
             <select
               id="archive-date-filter"
               name="dateFilter"
               v-model="dateFilter"
               aria-label="Filter by Date"
-              class="w-full sm:w-auto min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              disabled
+              title="Coming soon (requires backend archive support)"
+              class="disabled:cursor-not-allowed disabled:bg-panel-2 disabled:text-muted w-full sm:w-auto min-h-10 rounded-lg border border-rule-strong bg-panel px-3 py-2 text-sm font-medium text-ink focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
             >
               <option value="all">Filter by Date</option>
               <option value="today">Last 24 hours</option>
@@ -717,7 +711,6 @@ onMounted(() => {
             <BaseButton
               type="button"
               variant="secondary"
-              size="sm"
               class="w-full sm:w-auto"
               :disabled="archivedRooms.length === 0"
               @click="handleExportCsv"
@@ -727,14 +720,14 @@ onMounted(() => {
           </div>
         </div>
 
-        <BaseCard class="p-0! overflow-hidden">
-          <!-- Mobile List View (< md) -->
-          <div class="divide-y divide-slate-200 dark:divide-slate-700/80 md:hidden">
+        <div class="overflow-hidden rounded-xl border border-rule bg-panel">
+          <!-- Lista em ecrãs pequenos (< md) -->
+          <div class="divide-y divide-rule md:hidden">
             <div
               v-if="archivedRooms.length === 0"
-              class="px-4 py-8 text-center text-xs font-medium text-slate-600 dark:text-slate-300"
+              class="px-4 py-8 text-center text-sm text-muted"
             >
-              No archived sessions found.
+              Archived sessions are not available yet.
             </div>
 
             <div
@@ -744,12 +737,12 @@ onMounted(() => {
             >
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
-                  <p class="font-bold text-sm text-slate-900 dark:text-white break-words">
+                  <p class="font-semibold text-sm text-ink break-words">
                     {{ room.name }}
                   </p>
                   <p
                     v-if="getRoomDescription(room)"
-                    class="text-xs text-slate-600 dark:text-slate-300 mt-0.5 break-words"
+                    class="text-xs text-muted mt-0.5 break-words"
                   >
                     {{ getRoomDescription(room) }}
                   </p>
@@ -759,117 +752,113 @@ onMounted(() => {
                 </BaseBadge>
               </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
-                <code class="rounded-md bg-slate-100 dark:bg-slate-900 px-2 py-1 font-semibold text-slate-900 dark:text-white">
-                  {{ room.code }}
-                </code>
-                <span>{{ formatDateTime(room) }}</span>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <span class="font-bold tracking-[0.06em] text-biro tabular-nums">{{ room.code }}</span>
+                <span class="tabular-nums">{{ formatDateTime(room) }}</span>
               </div>
 
-              <div class="grid grid-cols-1 gap-2 pt-1">
+              <div class="grid grid-cols-3 gap-2 pt-1">
                 <BaseButton
                   type="button"
                   variant="secondary"
                   size="sm"
                   block
+                  :disabled="true"
+                  title="Coming soon (requires backend history support)"
                   @click="router.push(`/rooms/${room.code}/history`)"
                 >
                   View history
                 </BaseButton>
-                <div class="grid grid-cols-2 gap-2">
-                  <BaseButton
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    block
-                    :disabled="true"
-                    title="Coming soon (requires backend restore support)"
-                    @click="handleRestoreRoom()"
-                  >
-                    Restore
-                  </BaseButton>
-                  <BaseButton
-                    type="button"
-                    variant="danger"
-                    size="sm"
-                    block
-                    :disabled="true"
-                    title="Coming soon (requires backend delete support)"
-                    @click="requestDeletePermanent()"
-                  >
-                    Delete
-                  </BaseButton>
-                </div>
+                <BaseButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  block
+                  :disabled="true"
+                  title="Coming soon (requires backend restore support)"
+                  @click="handleRestoreRoom()"
+                >
+                  Restore
+                </BaseButton>
+                <BaseButton
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  block
+                  :disabled="true"
+                  title="Coming soon (requires backend delete support)"
+                  @click="requestDeletePermanent()"
+                >
+                  Delete
+                </BaseButton>
               </div>
             </div>
           </div>
 
-          <!-- Desktop Table View (>= md) -->
+          <!-- Tabela em ecrãs largos (>= md) -->
           <div class="hidden md:block overflow-x-auto">
             <table class="w-full text-left text-sm">
               <thead
-                class="border-b border-slate-200 dark:border-slate-700/80 bg-slate-100/80 dark:bg-slate-900/70 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300"
+                class="border-b border-rule bg-panel-2 text-xs font-semibold tracking-wide text-muted"
               >
                 <tr>
-                  <th class="px-5 py-3.5">SESSION NAME</th>
-                  <th class="px-5 py-3.5">ROOM CODE</th>
-                  <th class="px-5 py-3.5">DATE & TIME</th>
-                  <th class="px-5 py-3.5">STATUS</th>
-                  <th class="px-5 py-3.5 text-right">ACTIONS</th>
+                  <th class="px-5 py-3">SESSION NAME</th>
+                  <th class="px-5 py-3">ROOM CODE</th>
+                  <th class="px-5 py-3">DATE & TIME</th>
+                  <th class="px-5 py-3">STATUS</th>
+                  <th class="px-5 py-3 text-right">ACTIONS</th>
                 </tr>
               </thead>
 
-              <tbody class="divide-y divide-slate-200 dark:divide-slate-700/80">
+              <tbody class="divide-y divide-rule">
                 <tr v-if="archivedRooms.length === 0">
                   <td
                     colspan="5"
-                    class="px-5 py-8 text-center text-xs font-medium text-slate-600 dark:text-slate-300"
+                    class="px-5 py-10 text-center text-sm text-muted"
                   >
-                    No archived sessions found.
+                    Archived sessions are not available yet.
                   </td>
                 </tr>
 
                 <tr
                   v-for="room in paginatedArchivedRooms"
                   :key="`desktop-${getRoomKey(room)}`"
-                  class="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors"
+                  class="transition-colors duration-150 hover:bg-panel-2"
                 >
-                  <td class="px-5 py-3.5">
-                    <p class="font-bold text-slate-900 dark:text-white">
+                  <td class="px-5 py-3">
+                    <p class="font-semibold text-ink">
                       {{ room.name }}
                     </p>
                     <p
                       v-if="getRoomDescription(room)"
-                      class="text-xs text-slate-600 dark:text-slate-300"
+                      class="text-xs text-muted"
                     >
                       {{ getRoomDescription(room) }}
                     </p>
                   </td>
 
-                  <td class="px-5 py-3.5">
-                    <code
-                      class="inline-block rounded-md bg-slate-100 dark:bg-slate-900 px-2.5 py-1 text-xs font-bold text-slate-900 dark:text-white"
-                    >
-                      {{ room.code }}
-                    </code>
+                  <td class="px-5 py-3 font-bold tracking-[0.06em] text-biro tabular-nums">
+                    {{ room.code }}
                   </td>
 
-                  <td class="px-5 py-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  <td class="px-5 py-3 text-muted whitespace-nowrap tabular-nums">
                     {{ formatDateTime(room) }}
                   </td>
 
-                  <td class="px-5 py-3.5">
+                  <td class="px-5 py-3">
                     <BaseBadge variant="ended">
                       {{ normalizeStatus(room.status) }}
                     </BaseBadge>
                   </td>
 
-                  <td class="px-5 py-3.5">
+                  <td class="px-5 py-3">
                     <div class="flex items-center justify-end gap-2 flex-wrap">
                       <BaseButton
                         type="button"
                         variant="secondary"
                         size="sm"
+                        :disabled="true"
+                        title="Coming soon (requires backend history support)"
                         @click="router.push(`/rooms/${room.code}/history`)"
                       >
                         View history
@@ -903,11 +892,10 @@ onMounted(() => {
             </table>
           </div>
 
-          <!-- Pagination Footer -->
           <div
-            class="px-4 sm:px-5 py-3.5 border-t border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs font-medium text-slate-600 dark:text-slate-300"
+            class="px-4 sm:px-5 py-3 border-t border-rule flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-sm text-muted"
           >
-            <span>
+            <span class="tabular-nums">
               Showing {{ archiveRangeStart }}–{{ archiveRangeEnd }} of
               {{ archivedRooms.length }} past sessions
             </span>
@@ -933,18 +921,16 @@ onMounted(() => {
               </BaseButton>
             </div>
           </div>
-        </BaseCard>
+        </div>
       </section>
     </div>
 
-    <!-- Join Room Modal -->
     <JoinRoomModal
       :open="isJoinOpen"
       @close="closeJoinModal"
       @joined="enterStudentRoom"
     />
 
-    <!-- Create Room Modal -->
     <BaseModal
       :open="isCreateOpen"
       title="Create a new room"
@@ -965,7 +951,7 @@ onMounted(() => {
           placeholder="e.g. BIO 101 · Cell biology"
         />
 
-        <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-2">
+        <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-2">
           <BaseButton
             type="button"
             variant="secondary"
@@ -986,18 +972,17 @@ onMounted(() => {
       </form>
     </BaseModal>
 
-    <!-- Start Room Confirmation Modal -->
     <BaseModal
       :open="roomToStart !== null"
       title="Start room"
       @close="cancelStartRoom"
     >
-      <p class="text-sm text-slate-600 dark:text-slate-300 mb-5">
+      <p class="text-sm text-graphite mb-5">
         Are you sure you want to start
-        <strong class="text-slate-900 dark:text-white">{{ roomToStart?.name }}</strong> and open the live dashboard?
+        <strong class="text-ink">{{ roomToStart?.name }}</strong> and open the live dashboard?
       </p>
 
-      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3">
+      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
         <BaseButton
           type="button"
           variant="secondary"
@@ -1018,18 +1003,17 @@ onMounted(() => {
       </div>
     </BaseModal>
 
-    <!-- Archive Confirmation Modal -->
     <BaseModal
       :open="roomToArchive !== null"
       title="Archive room"
       @close="cancelArchiveRoom"
     >
-      <p class="text-sm text-slate-600 dark:text-slate-300 mb-5">
+      <p class="text-sm text-graphite mb-5">
         Are you sure you want to archive
-        <strong class="text-slate-900 dark:text-white">{{ roomToArchive?.name }}</strong>? Its status will be set to Inactive.
+        <strong class="text-ink">{{ roomToArchive?.name }}</strong>? Its status will be set to Inactive.
       </p>
 
-      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3">
+      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
         <BaseButton
           type="button"
           variant="secondary"
@@ -1050,18 +1034,17 @@ onMounted(() => {
       </div>
     </BaseModal>
 
-    <!-- Permanent Delete Confirmation Modal -->
     <BaseModal
       :open="roomToDelete !== null"
       title="Delete permanently"
       @close="cancelDeletePermanent"
     >
-      <p class="text-sm text-slate-600 dark:text-slate-300 mb-5">
+      <p class="text-sm text-graphite mb-5">
         Are you sure you want to permanently delete
-        <strong class="text-slate-900 dark:text-white">{{ roomToDelete?.name }}</strong>? This action cannot be undone.
+        <strong class="text-ink">{{ roomToDelete?.name }}</strong>? This action cannot be undone.
       </p>
 
-      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3">
+      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
         <BaseButton
           type="button"
           variant="secondary"
@@ -1082,7 +1065,6 @@ onMounted(() => {
       </div>
     </BaseModal>
 
-    <!-- End Room Confirmation Modal -->
     <EndSessionModal
       :open="roomToEnd !== null"
       title="End room"

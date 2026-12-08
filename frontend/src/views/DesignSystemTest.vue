@@ -20,18 +20,18 @@ const handleDemoSubmit = () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200 p-6 md:p-10">
+  <div class="min-h-screen bg-paper text-ink transition-colors duration-200 p-6 md:p-10">
     <div class="max-w-5xl mx-auto flex flex-col gap-10">
       <!-- Cabeçalho -->
-      <header class="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
+      <header class="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-rule">
         <div>
-          <span class="font-mono text-xs uppercase tracking-wider text-indigo-600 dark:text-indigo-400 font-semibold">
+          <span class="text-sm text-biro font-semibold">
             Hermes UI Foundation
           </span>
           <h1 class="text-2xl md:text-3xl font-bold mt-1">
             Design System & Component Playground
           </h1>
-          <p class="text-sm text-slate-600 dark:text-slate-400 mt-1">
+          <p class="text-sm text-graphite mt-1">
           </p>
         </div>
 
@@ -39,11 +39,11 @@ const handleDemoSubmit = () => {
       </header>
 
       <!-- Secção 1: Botões e Tipo por Defeito -->
-      <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xs flex flex-col gap-5">
+      <section class="rounded-xl border border-rule bg-panel p-6 flex flex-col gap-5">
         <div>
           <h2 class="text-lg font-bold">1. BaseButton (Variantes, Tamanhos e Safe Type)</h2>
-          <p class="text-sm text-slate-500 dark:text-slate-400">
-            Todos os botões usam <code class="font-mono text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">type="button"</code> por defeito para evitar submissões acidentais.
+          <p class="text-sm text-muted">
+            Todos os botões usam <code class="text-xs bg-panel-2 px-1.5 py-0.5 rounded">type="button"</code> por defeito para evitar submissões acidentais.
           </p>
         </div>
 
@@ -57,7 +57,7 @@ const handleDemoSubmit = () => {
           <BaseButton disabled>Disabled</BaseButton>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+        <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-rule">
           <BaseButton size="sm">Small (sm)</BaseButton>
           <BaseButton size="md">Medium (md)</BaseButton>
           <BaseButton size="lg">Large (lg)</BaseButton>
@@ -65,10 +65,10 @@ const handleDemoSubmit = () => {
       </section>
 
       <!-- Secção 2: Badges -->
-      <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xs flex flex-col gap-4">
+      <section class="rounded-xl border border-rule bg-panel p-6 flex flex-col gap-4">
         <div>
           <h2 class="text-lg font-bold">2. BaseBadge (Estados Semânticos)</h2>
-          <p class="text-sm text-slate-500 dark:text-slate-400">
+          <p class="text-sm text-muted">
             Indicadores de estado de sala e etiquetas de tópico.
           </p>
         </div>
@@ -82,8 +82,8 @@ const handleDemoSubmit = () => {
       </section>
 
       <!-- Secção 3: Formulários (BaseInput) -->
-      <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 md:p-8 shadow-xs flex flex-col gap-5">
-        <h2 class="text-xl font-bold text-slate-900 dark:text-white">
+      <section class="rounded-xl border border-rule bg-panel p-6 md:p-8 flex flex-col gap-5">
+        <h2 class="text-xl font-bold text-ink">
           3. Formulários (BaseInput)
         </h2>
 
@@ -120,18 +120,18 @@ const handleDemoSubmit = () => {
 
         <p
           v-if="formFeedback"
-          class="text-sm font-medium text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 rounded-xl px-4 py-2.5 max-w-md"
+          class="text-sm font-medium text-biro bg-biro-soft border border-biro/30 rounded-xl px-4 py-2.5 max-w-md"
         >
           {{ formFeedback }}
         </p>
       </section>
 
       <!-- Secção 4: Modal Interativo -->
-      <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xs flex flex-col gap-4">
+      <section class="rounded-xl border border-rule bg-panel p-6 flex flex-col gap-4">
         <div>
           <h2 class="text-lg font-bold">4. BaseModal (Fecho com Esc, Overlay ou Botão)</h2>
-          <p class="text-sm text-slate-500 dark:text-slate-400">
-            Abre o modal abaixo e testa fechar pressionando a tecla <kbd class="font-mono text-xs px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800">Esc</kbd>.
+          <p class="text-sm text-muted">
+            Abre o modal abaixo e testa fechar pressionando a tecla <kbd class="text-xs px-1.5 py-0.5 rounded border border-rule-strong bg-panel-2">Esc</kbd>.
           </p>
         </div>
 
@@ -146,7 +146,7 @@ const handleDemoSubmit = () => {
       <section class="flex flex-col gap-4">
         <div>
           <h2 class="text-lg font-bold">5. StudentQuestionCard (Autor Visível vs. Anónimo)</h2>
-          <p class="text-sm text-slate-500 dark:text-slate-400">
+          <p class="text-sm text-muted">
             Testa o voto (dimensões fixas antes/depois) e verifica que o cartão anónimo oculta o nome real do autor.
           </p>
         </div>
@@ -184,7 +184,7 @@ const handleDemoSubmit = () => {
       @close="isModalOpen = false"
     >
       <div class="flex flex-col gap-4">
-        <p class="text-sm text-slate-600 dark:text-slate-300">
+        <p class="text-sm text-graphite">
           Este modal fecha ao clicar no <strong>✕</strong>, ao clicar fora da janela ou ao carregar na tecla <strong>Esc</strong>.
         </p>
 

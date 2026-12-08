@@ -75,10 +75,10 @@ async function handleGoogleCredential(idToken: string) {
   <main class="min-h-screen flex flex-col">
     <HermesHeader />
 
-    <div class="flex flex-1 items-center justify-center px-4 pb-8">
-      <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl shadow-lg p-6 sm:p-8">
+    <div class="flex flex-1 items-center justify-center px-4 py-10">
+      <div class="w-full max-w-sm rounded-xl border border-rule bg-panel p-6 sm:p-8 shadow-[0_8px_24px_-12px_rgb(11_14_20/0.18)]">
 
-      <h1 class="text-2xl font-bold text-slate-900 dark:text-white mb-6">Iniciar sessão</h1>
+      <h1 class="text-[26px] font-bold tracking-tight text-ink mb-6">Iniciar sessão</h1>
 
       <form class="flex flex-col gap-5" @submit.prevent="handleLogin">
         <BaseInput
@@ -97,7 +97,7 @@ async function handleGoogleCredential(idToken: string) {
           required
         />
 
-        <p v-if="errorMessage" role="alert" class="text-sm text-red-600 dark:text-red-400">
+        <p v-if="errorMessage" role="alert" class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen">
           {{ errorMessage }}
         </p>
 
@@ -108,21 +108,21 @@ async function handleGoogleCredential(idToken: string) {
 
       <!-- Separador entre os métodos de autenticação -->
       <div class="my-6 flex items-center gap-4">
-        <div class="h-px flex-1 bg-slate-200 dark:bg-slate-700"></div>
+        <div class="h-px flex-1 bg-rule"></div>
 
-        <span class="text-xs font-medium uppercase text-slate-400"> ou </span>
+        <span class="text-xs font-medium text-muted"> ou </span>
 
-        <div class="h-px flex-1 bg-slate-200 dark:bg-slate-700"></div>
+        <div class="h-px flex-1 bg-rule"></div>
       </div>
 
       <!-- Autenticação com Google -->
       <GoogleLoginButton @credential="handleGoogleCredential" />
 
-      <p class="text-sm text-center text-slate-500 dark:text-slate-400 mt-6">
+      <p class="text-sm text-center text-muted mt-6">
         Ainda não tens conta?
         <RouterLink
           to="/register"
-          class="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
+          class="rounded-sm font-semibold text-biro underline-offset-4 hover:underline"
         >
           Criar conta
         </RouterLink>

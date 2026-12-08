@@ -125,7 +125,7 @@ async function handleSubmit() {
     @close="handleClose"
   >
     <form class="flex flex-col gap-6" @submit.prevent="handleSubmit">
-      <p v-if="!roomCode" class="text-sm text-slate-600 dark:text-slate-300">
+      <p v-if="!roomCode" class="text-sm text-graphite">
         Introduz o código de 6 dígitos fornecido pelo professor.
       </p>
 
@@ -145,54 +145,54 @@ async function handleSubmit() {
       />
 
       <fieldset class="flex flex-col gap-3" :disabled="isSubmitting">
-        <legend class="mb-3 text-sm font-semibold text-slate-900 dark:text-white">
+        <legend class="mb-3 text-sm font-semibold text-ink">
           Como queres participar?
         </legend>
 
         <label
-          class="flex min-h-16 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 focus-within:ring-2 focus-within:ring-indigo-500 dark:border-slate-700 dark:bg-slate-800"
-          :class="{ 'border-indigo-500! bg-indigo-50! dark:bg-indigo-950!': anonymous === false }"
+          class="flex min-h-16 cursor-pointer items-center gap-3 rounded-lg border p-4 transition-colors duration-150 focus-within:ring-2 focus-within:ring-biro/30"
+          :class="anonymous === false ? 'border-biro bg-biro-soft' : 'border-rule-strong bg-panel hover:border-biro'"
         >
           <input
             v-model="anonymous"
             type="radio"
             name="join-identity"
             :value="false"
-            class="accent-indigo-600"
+            class="h-4 w-4 accent-biro"
           />
           <span class="flex flex-col gap-1">
-            <span class="text-sm font-semibold">Mostrar o meu nome</span>
-            <span class="text-xs text-slate-500 dark:text-slate-400">
+            <span class="text-sm font-semibold text-ink">Mostrar o meu nome</span>
+            <span class="text-xs text-muted">
               Participar com a minha identidade visível.
             </span>
           </span>
         </label>
 
         <label
-          class="flex min-h-16 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-4 focus-within:ring-2 focus-within:ring-indigo-500 dark:border-slate-700 dark:bg-slate-800"
-          :class="{ 'border-indigo-500! bg-indigo-50! dark:bg-indigo-950!': anonymous === true }"
+          class="flex min-h-16 cursor-pointer items-center gap-3 rounded-lg border p-4 transition-colors duration-150 focus-within:ring-2 focus-within:ring-biro/30"
+          :class="anonymous === true ? 'border-biro bg-biro-soft' : 'border-rule-strong bg-panel hover:border-biro'"
         >
           <input
             v-model="anonymous"
             type="radio"
             name="join-identity"
             :value="true"
-            class="accent-indigo-600"
+            class="h-4 w-4 accent-biro"
           />
           <span class="flex flex-col gap-1">
-            <span class="text-sm font-semibold">Participar anonimamente</span>
-            <span class="text-xs text-slate-500 dark:text-slate-400">
+            <span class="text-sm font-semibold text-ink">Participar anonimamente</span>
+            <span class="text-xs text-muted">
               A minha participação será registada como anónima.
             </span>
           </span>
         </label>
 
-        <p v-if="choiceError" role="alert" class="text-xs text-red-500">
+        <p v-if="choiceError" role="alert" class="text-xs font-medium text-pen">
           {{ choiceError }}
         </p>
       </fieldset>
 
-      <p class="text-xs text-slate-500 dark:text-slate-400">
+      <p class="text-xs text-muted">
         {{
           roomCode
             ? 'A alteração aplica-se às próximas dúvidas.'
@@ -203,7 +203,7 @@ async function handleSubmit() {
       <p
         v-if="serverError"
         role="alert"
-        class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+        class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen"
       >
         {{ serverError }}
       </p>

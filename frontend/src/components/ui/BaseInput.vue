@@ -53,14 +53,14 @@ const hasDescription = computed(
 )
 
 const inputClasses = computed(() => [
-  'w-full rounded-xl border bg-white dark:bg-slate-900',
-  'px-4 py-3 text-sm text-slate-900 dark:text-white',
-  'placeholder:text-slate-400',
-  'focus:outline-none focus:ring-2 transition-colors',
+  'w-full rounded-lg border bg-panel',
+  'px-3.5 py-2.5 text-[15px] text-ink',
+  'placeholder:text-muted',
+  'focus:outline-none focus:ring-2 transition-colors duration-150',
   'disabled:opacity-50 disabled:cursor-not-allowed',
   props.error
-    ? 'border-red-500 focus:ring-red-500'
-    : 'border-slate-300 dark:border-slate-700 focus:ring-[#4f46e5]',
+    ? 'border-pen focus:ring-pen/30'
+    : 'border-rule-strong focus:border-biro focus:ring-biro/20',
 ])
 
 function handleInput(event: Event) {
@@ -76,12 +76,11 @@ function handleInput(event: Event) {
     <label
       v-if="label"
       :for="resolvedId"
-      class="text-xs font-bold uppercase tracking-wider
-             text-slate-700 dark:text-slate-300 cursor-pointer"
+      class="text-[13px] font-semibold text-ink cursor-pointer"
     >
       {{ label }}
 
-      <span v-if="required" class="text-red-500">
+      <span v-if="required" class="text-pen">
         *
       </span>
     </label>
@@ -128,7 +127,7 @@ function handleInput(event: Event) {
       :id="descriptionId"
       :class="[
         'text-xs',
-        error ? 'text-red-500' : 'text-slate-500 dark:text-slate-400'
+        error ? 'text-pen' : 'text-muted'
       ]"
     >
       {{ error || hint }}

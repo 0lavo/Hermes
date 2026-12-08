@@ -146,7 +146,7 @@ onUnmounted(() => {
     >
       <div
         v-if="open"
-        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 bg-slate-950/60 backdrop-blur-xs"
+        class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 bg-[#0b0e14]/55"
         @click.self="handleBackdropClick"
       >
         <div
@@ -155,13 +155,13 @@ onUnmounted(() => {
           aria-modal="true"
           :aria-labelledby="title ? titleId : undefined"
           tabindex="-1"
-          class="my-auto w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 shadow-xl text-slate-900 dark:text-white outline-none"
+          class="my-auto w-full max-w-lg rounded-xl border border-rule bg-panel p-6 text-graphite shadow-[0_12px_32px_-8px_rgb(11_14_20/0.35)] outline-none"
         >
           <div class="flex items-center justify-between gap-4 mb-4">
             <h2
               v-if="title"
               :id="titleId"
-              class="text-lg font-bold"
+              class="text-lg font-bold text-ink"
             >
               {{ title }}
             </h2>
@@ -170,9 +170,11 @@ onUnmounted(() => {
               type="button"
               @click="emit('close')"
               aria-label="Fechar modal"
-              class="ml-auto min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4f46e5] cursor-pointer"
+              class="ml-auto -mr-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-muted hover:bg-panel-2 hover:text-ink cursor-pointer"
             >
-              ✕
+              <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
             </button>
           </div>
 

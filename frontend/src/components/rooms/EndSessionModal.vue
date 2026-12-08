@@ -32,16 +32,16 @@ function close() {
     :close-on-escape="!ending"
     @close="!ending && close()"
   >
-    <p class="mb-5 text-sm text-slate-600 dark:text-slate-300">
+    <p class="mb-5 text-sm text-graphite">
       Are you sure you want to end
-      <strong class="text-slate-900 dark:text-white">{{ roomName }}</strong>?
+      <strong class="text-ink">{{ roomName }}</strong>?
     </p>
 
-    <p v-if="error" role="alert" class="mb-4 text-sm text-red-700 dark:text-red-300">
+    <p v-if="error" role="alert" class="mb-4 rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen">
       {{ error }}
     </p>
 
-    <div class="flex flex-col-reverse justify-end gap-2.5 sm:flex-row sm:gap-3">
+    <div class="flex flex-col-reverse justify-end gap-2.5 sm:flex-row">
       <BaseButton variant="secondary" class="w-full sm:w-auto" :disabled="ending" @click="close">
         Cancel
       </BaseButton>
