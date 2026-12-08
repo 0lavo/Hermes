@@ -4,6 +4,7 @@ import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
+import HermesHeader from '@/components/ui/HermesHeader.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 
@@ -20,23 +21,21 @@ const handleDemoSubmit = () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-paper text-ink transition-colors duration-200 p-6 md:p-10">
-    <div class="max-w-5xl mx-auto flex flex-col gap-10">
-      <!-- Cabeçalho -->
-      <header class="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-rule">
-        <div>
-          <span class="text-sm text-biro font-semibold">
-            Hermes UI Foundation
-          </span>
-          <h1 class="text-2xl md:text-3xl font-bold mt-1">
-            Design System & Component Playground
-          </h1>
-          <p class="text-sm text-graphite mt-1">
-          </p>
-        </div>
+  <div class="min-h-screen bg-paper text-ink transition-colors duration-200">
+    <HermesHeader>
+      <ThemeToggle />
+    </HermesHeader>
 
-        <ThemeToggle />
-      </header>
+    <div class="max-w-5xl mx-auto flex flex-col gap-10 p-6 md:p-10">
+      <!-- Cabeçalho -->
+      <div class="pb-6 border-b border-rule">
+        <span class="text-sm text-biro font-semibold">
+          Hermes UI Foundation
+        </span>
+        <h1 class="text-2xl md:text-3xl font-bold mt-1">
+          Design System & Component Playground
+        </h1>
+      </div>
 
       <!-- Secção 1: Botões e Tipo por Defeito -->
       <section class="rounded-xl border border-rule bg-panel p-6 flex flex-col gap-5">

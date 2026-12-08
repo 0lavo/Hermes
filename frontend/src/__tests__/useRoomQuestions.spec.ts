@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope } from 'vue'
-import { QUESTION_MAX_LENGTH, useRoomQuestions } from '@/composables/useRoomQuestions'
+import { useRoomQuestions } from '@/composables/useRoomQuestions'
+import { QUESTION_MAX_LENGTH } from '@/questions/questionRules'
 import { createQuestion, getQuestions, voteQuestion, unvoteQuestion, type QuestionItem } from '@/services/questionService'
 
 vi.mock('@/services/questionService', () => ({

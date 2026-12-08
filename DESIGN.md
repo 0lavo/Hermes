@@ -1,6 +1,6 @@
 ---
 name: Hermes
-description: Live class questions, written in blue biro on squared paper and ticked off in red pen.
+description: Live class questions, written in blue biro on squared paper, with answered questions marked in green.
 colors:
   paper: "#fbfbf7"
   grid: "#e7ecf3"
@@ -143,7 +143,7 @@ components:
 
 **Creative North Star: "The Class Notebook"**
 
-Hermes is a squared-paper exercise book open on the teacher's desk. Students write their questions in blue biro; the teacher answers them aloud and ticks them off in red pen. Everything on screen is either paper, a hairline, blue ink, or that single red correction. The faint 24px grid belongs to the page itself, and the white panels laid on top of it are clean sheets with no grid.
+Hermes is a squared-paper exercise book open on the teacher's desk. Students write their questions in blue biro; the teacher answers them aloud and marks them Answered. Everything on screen is either paper, a hairline, blue ink, or that single red correction. The faint 24px grid belongs to the page itself, and the white panels laid on top of it are clean sheets with no grid.
 
 Density is calm but direct. The teacher reads the top open question and its vote count in one glance mid-sentence, so counts are large, blue and tabular, question text is set as a title rather than as body copy, and nothing decorative competes with the list. Depth is almost flat: hairline borders do the separating, and shadows appear only under floating sheets (dialogs, auth cards, the landing demo).
 
@@ -151,11 +151,10 @@ The dark theme is the same notebook at night: an ink-navy ground that keeps the 
 
 **Key Characteristics:**
 - One accent, biro blue, for every primary action, count, code, link, focus ring and selection.
-- Red pen means "answered" or "destructive" and nothing else.
+- Answered questions use a shaded row, a green left rule and an Answered badge.
 - Squared 24px grid on the page ground only; panels are plain white (or night-navy) sheets.
 - One family, Figtree, with tabular figures for every count, code and date.
 - Small radii: 8px controls, 12px panels. 1px blue-grey hairlines.
-- A red-pen tick that draws itself when a question is answered.
 
 ## Colors
 
@@ -165,10 +164,10 @@ Paper, blue-grey hairlines, graphite text, one blue ink, and a red pen held back
 - **Biro Blue** (`biro`): the single ink accent. Primary buttons, vote counts, room codes, the wordmark, link and secondary-button hover text, the focus ring and the caret. Hover deepens to **Biro Pressed** (`biro-hover`). **Biro Wash** (`biro-soft`) is the text-selection colour, the student vote-button hover, and the "ready" badge ground. Text on a blue fill uses `on-biro`.
 
 ### Secondary
-- **Correction Red** (`pen`): the teacher's red pen. Only the answered tick, the Answered badge, the landing headline underline, destructive buttons (End session, delete), required-field asterisks and error text. Hover deepens to `pen-hover`; `pen-soft` grounds the Answered badge and the warning button.
+- **Correction Red** (`pen`): the teacher's red pen. Only the Answered badge, the landing headline underline, destructive buttons (End session, delete), required-field asterisks and error text. Hover deepens to `pen-hover`; `pen-soft` grounds the Answered badge and the warning button.
 
 ### Tertiary
-- **Live Green** (`live`, ground `live-soft`): status only. The pulsing live dot, the Live badge and the active-room card border. Never a button or a link.
+- **Status Green** (`live`, ground `live-soft`): status only. The pulsing live dot, the Live badge, the active-room card border and the answered-row left rule. Never a button or a link.
 
 ### Neutral
 - **Exercise-Book Paper** (`paper`): the page ground, under the grid.
@@ -186,7 +185,7 @@ Night values (the `.dark` class swaps the same variables): paper #0d1530, grid #
 ### Named Rules
 **The One Ink Rule.** Biro blue is the only accent. If a new element needs emphasis, it gets blue or it gets weight; it never gets a new hue.
 
-**The Red Pen Rule.** Red marks an answered question, a destructive action, or an error (message, invalid field, required asterisk), nothing else. A red element that is none of these is a bug.
+**The Red Pen Rule.** Red is used for the Answered badge, destructive actions, errors and the landing headline underline.
 
 **The Slate Inverse.** The one dark-fill button (`slate`) uses ink on paper inverted, so it flips correctly in both themes; do not hard-code a dark hex.
 
@@ -235,9 +234,9 @@ Flat by default. Hairlines (`rule`) separate panels from the ground and rows fro
 
 ## Shapes
 
-Gently squared. Controls (buttons, inputs, the room-code box, the vote button, icon buttons) use an 8px radius; panels, cards, list containers and dialogs use 12px; badges and small chips 6px. Full circles only for status dots and the mascot avatar. Borders are always 1px, except the 2px ink rule over each landing "How it works" step. List panels clip their first and last rows to the 12px outer corners.
+Gently squared. Controls (buttons, inputs, the room-code box, the vote button, icon buttons) use an 8px radius; panels, cards, list containers and dialogs use 12px; badges and small chips 6px. Full circles only for status dots and the mascot avatar. Borders are 1px, with a 2px ink rule over each landing "How it works" step and a 4px green left rule on answered rows. List panels round their outer rows to match the container.
 
-The signature mark is hand-drawn rather than geometric: the red-pen tick (a 48x36 stroked path, 3.5px, round caps) and the red underline stroke beneath the landing headline's last word.
+The red underline beneath the landing headline's last word is hand-drawn.
 
 ## Components
 
@@ -273,10 +272,10 @@ Solid, compact, unfussy: semibold Figtree on an 8px corner, colour-only transiti
 - **Top bar:** full-width panel with a bottom hairline, min 64px tall; the lowercase "hermes" wordmark at 28px, 800, in biro on the left; theme toggle (44px square icon button, hairline border) and actions on the right. No nav tabs.
 
 ### Question Row (signature)
-The ranked list row. A 56px vote column on the left: teacher sees a read-only 28px bold blue count over a 12px "votes" caption; students get a 56x64 vote button (firm hairline, blue count, up-chevron; voted state fills biro with a check). Question text in ink, author at 13px semibold graphite, optional "Anonymous to peers" chip for students. Answered rows shade to panel-2, mute their text and count, show the Answered badge, and carry the red-pen tick. The list re-orders with a 200ms ease-out transform.
+The ranked list row. A 56px vote column on the left: teacher sees a read-only 28px bold blue count over a 12px "votes" caption; students get a 56x64 vote button (firm hairline, blue count, up-chevron; voted state fills biro with a check). The author (or Anonymous) appears above the left-aligned question and the text block is vertically centred alongside the vote column. Status badges and the optional "Anonymous to peers" chip appear below the question. Answered rows use panel-2, muted text and count, a green left rule and the Answered badge. Voting is disabled. The homepage demo and design-system example use the same card. The list re-orders with a 200ms ease-out transform.
 
-### Red-Pen Tick (signature)
-A hand-drawn stroke in pen red that draws itself over 420ms (`stroke-dashoffset` 48 to 0, `cubic-bezier(0.16, 1, 0.3, 1)`) when a question becomes answered. On the teacher dashboard at 1024px and up it sits in the left page margin outside the list panel, like a teacher's margin mark; everywhere else it sits at the right of the row, which reserves 80px of right padding for it. The same draw animates the red underline beneath "unanswered." in the landing headline. Reduced motion shows both fully drawn.
+### Landing Headline Underline
+A hand-drawn red stroke animates beneath the last word of the homepage headline over 420ms. Reduced motion keeps the underline static.
 
 ### Room Code
 A hairline box (8px radius, panel fill) pairing a 13px muted "Classroom" caption with the 6-digit code at 30px bold blue, tabular, 0.08em tracking. The empty dashboard repeats the code at 60-72px, 800.
@@ -285,7 +284,7 @@ A hairline box (8px radius, panel fill) pairing a 13px muted "Classroom" caption
 12px panel sheet, max 512px wide, 24px padding, dialog-lift shadow over a 55% blue-black scrim; fades in over 200ms and out over 150ms. Title 18px bold ink; a 44px ghost close button.
 
 ### Motion
-State transitions are colour-only at 150ms (buttons, inputs, cards) to 200ms (row shading, dialog fade-in). The ranked list moves at 200ms ease-out. The tick draws in 420ms. Live dots pulse. Under `prefers-reduced-motion` the tick is static, transitions collapse to 0.01ms and the pulse stops.
+State transitions are colour-only at 150ms (buttons, inputs, cards) to 200ms (row shading, dialog fade-in). The ranked list moves at 200ms ease-out. The headline underline draws in 420ms. Live dots pulse. Under `prefers-reduced-motion` the underline is static, transitions collapse to 0.01ms and the pulse stops.
 
 ## Do's and Don'ts
 
@@ -294,7 +293,7 @@ State transitions are colour-only at 150ms (buttons, inputs, cards) to 200ms (ro
 - **Do** keep the 24px squared grid on the page ground (`body`) only.
 - **Do** set every count, code and date in tabular figures.
 - **Do** use 8px radius for controls and 12px for panels, with 1px hairline borders.
-- **Do** mark an answered question with the shaded row, the Answered badge and the red-pen tick: dashboard tick in the left margin at 1024px and up, right of the row otherwise.
+- **Do** mark an answered question with the shaded row, the green left rule and the Answered badge.
 - **Do** keep transitions between 150ms and 250ms, the list move at 200ms, and make all motion instant under reduced motion.
 - **Do** keep the dark theme as the same notebook at night by swapping the CSS variables, never by adding new colours.
 

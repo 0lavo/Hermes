@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import hermesBird from '@/assets/hermesBird.svg'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -7,62 +7,76 @@ import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import HermesHeader from '@/components/ui/HermesHeader.vue'
+import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
+import { compareQuestions, QUESTION_MAX_LENGTH } from '@/questions/questionRules'
+import { useAuthStore } from '@/stores/auth'
 
 interface PreviewQuestion {
   id: number
-  author: string
-  anonymous: boolean
+  author: string | null
+  createdAt: string
   timeAgo: string
   question: string
   votes: number
   voted: boolean
-  answered?: boolean
+  status: 'pending' | 'answered'
 }
 
 const router = useRouter()
+const auth = useAuthStore()
 const joinModalOpen = ref(false)
 const roomCode = ref('')
 const quickQuestion = ref('')
+const demoStartedAt = Date.now()
+let nextQuestionId = 5
+
+function minutesAgo(minutes: number) {
+  return new Date(demoStartedAt - minutes * 60_000).toISOString()
+}
 
 const previewQuestions = ref<PreviewQuestion[]>([
   {
     id: 1,
     author: 'Mariana Silva',
-    anonymous: false,
+    createdAt: minutesAgo(2),
     timeAgo: '2m ago',
     question: 'What is the practical difference between session auth and JWT here?',
     votes: 13,
     voted: true,
+    status: 'pending',
   },
   {
     id: 2,
-    author: 'Anonymous',
-    anonymous: true,
+    author: null,
+    createdAt: minutesAgo(4),
     timeAgo: '4m ago',
     question: 'Can we walk through the last example one more time?',
     votes: 8,
     voted: false,
+    status: 'pending',
   },
   {
     id: 3,
-    author: 'Anonymous',
-    anonymous: true,
+    author: null,
+    createdAt: minutesAgo(6),
     timeAgo: '6m ago',
     question: 'How should we apply this pattern in our current project?',
     votes: 5,
     voted: false,
+    status: 'pending',
   },
   {
     id: 4,
     author: 'Tiago Ferreira',
-    anonymous: false,
+    createdAt: minutesAgo(9),
     timeAgo: '9m ago',
     question: 'Where do we put the connection string?',
     votes: 7,
     voted: false,
-    answered: true,
+    status: 'answered',
   },
 ])
+const sortedPreviewQuestions = computed(() => [...previewQuestions.value].sort(compareQuestions))
 
 function scrollToSection(sectionId: string) {
   const target = document.getElementById(sectionId)
@@ -77,29 +91,33 @@ function goToLogin() {
   router.push('/login')
 }
 
+function goToAccount() {
+  router.push({ name: auth.isAuthenticated ? 'MyRooms' : 'login' })
+}
+
 function togglePreviewVote(item: PreviewQuestion) {
-  if (item.answered) return
-  if (item.voted) {
-    item.votes = Math.max(0, item.votes - 1)
-    item.voted = false
-  } else {
-    item.votes += 1
-    item.voted = true
+  if (item.status === 'answered') return
+
+  item.votes += item.voted ? -1 : 1
+  item.voted = !item.voted
+  if (item.votes === 0) {
+    previewQuestions.value = previewQuestions.value.filter((question) => question.id !== item.id)
   }
 }
 
 function handleQuickSend() {
   const trimmed = quickQuestion.value.trim()
-  if (!trimmed) return
+  if (!trimmed || trimmed.length > QUESTION_MAX_LENGTH) return
 
-  previewQuestions.value.unshift({
-    id: Date.now(),
-    author: 'Anonymous',
-    anonymous: true,
+  previewQuestions.value.push({
+    id: nextQuestionId++,
+    author: null,
+    createdAt: new Date().toISOString(),
     timeAgo: 'Just now',
     question: trimmed,
     votes: 1,
     voted: true,
+    status: 'pending',
   })
   quickQuestion.value = ''
 }
@@ -182,12 +200,15 @@ const features = [
       </BaseButton>
 
       <ThemeToggle />
+      <BaseButton variant="secondary" class="shrink-0" @click="goToAccount">
+        {{ auth.isAuthenticated ? 'My Rooms' : 'Login' }}
+      </BaseButton>
     </HermesHeader>
 
     <!-- Abertura: a promessa e o produto a funcionar, lado a lado -->
     <section class="px-4 sm:px-6">
       <div
-        class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-[1.05fr_1fr] items-center gap-12 lg:gap-16 py-12 sm:py-16 lg:py-20"
+        class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] items-center gap-12 lg:gap-16 py-12 sm:py-16 lg:py-20"
       >
         <div class="flex flex-col items-start">
           <!-- O SVG traz muita margem branca: o zoom enquadra o pássaro no círculo. -->
@@ -207,7 +228,7 @@ const features = [
             <span class="relative inline-block">
               unanswered.
               <svg
-                class="pen-tick absolute -bottom-3 left-0 h-4 w-full text-pen"
+                class="headline-underline absolute -bottom-3 left-0 h-4 w-full text-pen"
                 viewBox="0 0 300 16"
                 preserveAspectRatio="none"
                 fill="none"
@@ -249,15 +270,15 @@ const features = [
         </div>
 
         <!-- Sala de demonstração interativa -->
-        <div class="rounded-xl border border-rule bg-panel shadow-[0_12px_32px_-16px_rgb(11_14_20/0.25)]">
+        <div class="min-w-0 rounded-xl border border-rule bg-panel shadow-[0_12px_32px_-16px_rgb(11_14_20/0.25)]">
           <div class="flex items-start justify-between gap-3 border-b border-rule px-5 py-4">
             <div class="min-w-0">
-              <h2 class="text-lg font-bold text-ink">Software Engineering</h2>
+              <h2 id="demo-questions-heading" class="text-lg font-bold text-ink">Software Engineering</h2>
               <p class="mt-0.5 text-sm text-muted tabular-nums">
                 Room 482916 · 24 participants
               </p>
             </div>
-            <div class="flex shrink-0 items-center gap-2">
+            <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
               <span class="rounded-md bg-panel-2 px-2 py-1 text-xs font-semibold text-muted">Demo</span>
               <span class="inline-flex items-center gap-1.5 rounded-md bg-live-soft px-2 py-1 text-xs font-semibold text-live">
                 <span class="h-1.5 w-1.5 rounded-full bg-live animate-pulse motion-reduce:animate-none" />
@@ -266,55 +287,28 @@ const features = [
             </div>
           </div>
 
-          <TransitionGroup tag="ul" move-class="transition-transform duration-200 ease-out" class="divide-y divide-rule">
-            <li
-              v-for="q in previewQuestions"
-              :key="q.id"
-              :class="['relative flex items-center gap-4 px-5 py-3.5', q.answered ? 'bg-panel-2' : '']"
-            >
-              <button
-                type="button"
-                @click="togglePreviewVote(q)"
-                :aria-pressed="q.voted"
-                :aria-label="q.voted ? 'Remove your vote' : 'Vote for this question'"
-                :disabled="q.answered"
-                :class="[
-                  'flex h-14 w-12 shrink-0 flex-col items-center justify-center rounded-lg border',
-                  'cursor-pointer select-none transition-colors duration-150 disabled:cursor-default',
-                  q.answered
-                    ? 'border-rule text-muted'
-                    : q.voted
-                      ? 'border-biro bg-biro text-on-biro'
-                      : 'border-rule-strong bg-panel text-biro hover:border-biro hover:bg-biro-soft',
-                ]"
+          <TransitionGroup
+            tag="ul"
+            move-class="transition-transform duration-200 ease-out"
+            aria-labelledby="demo-questions-heading"
+            tabindex="0"
+            class="max-h-[min(24rem,50dvh)] divide-y divide-rule overflow-y-auto"
+          >
+            <li v-for="q in sortedPreviewQuestions" :key="q.id">
+              <StudentQuestionCard
+                compact
+                :author="q.author ?? undefined"
+                :anonymous="q.author === null"
+                :question="q.question"
+                :votes="q.votes"
+                :voted-by-me="q.voted"
+                :status="q.status"
+                @vote="togglePreviewVote(q)"
               >
-                <svg v-if="q.voted" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                </svg>
-                <svg v-else-if="!q.answered" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.25" aria-hidden="true">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
-                </svg>
-                <span class="mt-0.5 text-sm font-bold leading-tight tabular-nums">{{ q.votes }}</span>
-              </button>
-
-              <svg
-                v-if="q.answered"
-                class="pen-tick pointer-events-none absolute left-3 top-2 h-11 w-14 text-pen"
-                viewBox="0 0 48 36"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path d="M5 19c4 3 7 7 10 12C21 19 30 9 43 4" pathLength="48" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-
-              <div class="min-w-0 flex-1">
-                <p :class="['text-[15px] font-semibold leading-snug', q.answered ? 'text-muted' : 'text-ink']">
-                  {{ q.question }}
-                </p>
-                <p class="mt-1 text-xs text-muted">
-                  {{ q.author }} · {{ q.answered ? 'Answered' : q.timeAgo }}
-                </p>
-              </div>
+                <template v-if="q.status === 'pending'" #metadata>
+                  <span class="text-xs text-muted">{{ q.timeAgo }}</span>
+                </template>
+              </StudentQuestionCard>
             </li>
           </TransitionGroup>
 
@@ -329,14 +323,15 @@ const features = [
               id="quick-question-input"
               name="quickQuestion"
               v-model="quickQuestion"
+              :maxlength="QUESTION_MAX_LENGTH"
               type="text"
               placeholder="Try typing a question here..."
-              class="min-h-11 flex-1 rounded-lg border border-rule-strong bg-panel px-3 text-sm text-ink placeholder:text-muted focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
+              class="min-h-11 min-w-0 flex-1 rounded-lg border border-rule-strong bg-panel px-3 text-sm text-ink placeholder:text-muted focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
             />
             <button
               type="submit"
               aria-label="Send sample question"
-              class="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-biro text-on-biro transition-colors duration-150 hover:bg-biro-hover cursor-pointer"
+              class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-biro text-on-biro transition-colors duration-150 hover:bg-biro-hover cursor-pointer"
             >
               <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />

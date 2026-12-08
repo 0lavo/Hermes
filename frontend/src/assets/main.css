@@ -114,18 +114,18 @@ h1, h2, h3 {
   font-variant-numeric: tabular-nums;
 }
 
-/* Visto da caneta vermelha: desenha-se quando a dúvida passa a respondida. */
-@keyframes pen-tick {
+/* Traço animado sob o título da homepage. */
+@keyframes headline-underline {
   from { stroke-dashoffset: 48; }
   to { stroke-dashoffset: 0; }
 }
 
-.pen-tick path {
+.headline-underline path {
   stroke-dasharray: 48;
-  animation: pen-tick 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: headline-underline 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pen-tick path { animation: none; }
+  .headline-underline path { animation: none; }
   *, *::before, *::after { transition-duration: 0.01ms !important; }
 }

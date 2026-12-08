@@ -6,7 +6,9 @@ import App from './App.vue'
 import router from './router'
 import { useAuthStore } from '@/stores/auth'
 import { disconnect } from '@/services/signalRService'
+import { initializeTheme } from '@/composables/useTheme'
 
+initializeTheme()
 const app = createApp(App)
 const pinia = createPinia()
 

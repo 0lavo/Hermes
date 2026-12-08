@@ -242,7 +242,6 @@ onBeforeUnmount(() => {
           move-class="transition-transform duration-200 ease-out"
           aria-labelledby="questions-heading"
           :aria-busy="isLoading"
-          tabindex="0"
           class="divide-y divide-rule rounded-xl border border-rule bg-panel [&>li:first-child>div]:rounded-t-xl [&>li:last-child>div]:rounded-b-xl"
         >
           <li v-for="question in sortedQuestions" :key="question.id">
