@@ -49,10 +49,11 @@ Hermes/
 
    ```bash
    cp .env.example .env
+   # editar o .env e definir MSSQL_SA_PASSWORD=...
    docker compose up -d
    ```
 
-   Definir `MSSQL_SA_PASSWORD` no `.env` antes de arrancar o contentor: a password tem de cumprir a política do SQL Server (8 ou mais caracteres, com maiúsculas, minúsculas e números) e ser só desta máquina. O ficheiro `.env` não vai para o Git. A base de dados fica disponível em `127.0.0.1:1433`.
+   Definir `MSSQL_SA_PASSWORD` no `.env` **antes** de arrancar o contentor: a password tem de cumprir a política do SQL Server (8 ou mais caracteres, com maiúsculas, minúsculas e números) e ser só desta máquina. O ficheiro `.env` não vai para o Git. A base de dados fica disponível em `127.0.0.1:1433`.
 
    Não colocar passwords reais em commits.
 
@@ -61,6 +62,14 @@ Hermes/
    ```bash
    dotnet user-secrets set "ConnectionStrings:Default" "Server=127.0.0.1,1433;Database=Hermes;User Id=sa;Password=<password do .env>;TrustServerCertificate=True" --project backend/Hermes.Api
    dotnet user-secrets set "Jwt:Key" "$(openssl rand -base64 48)" --project backend/Hermes.Api
+   ```
+
+   No Windows o `openssl` pode não estar instalado. Em Git Bash já vem incluído; em PowerShell, gerar a chave com o .NET:
+
+   ```powershell
+   $key = New-Object byte[] 48
+   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($key)
+   dotnet user-secrets set "Jwt:Key" ([Convert]::ToBase64String($key)) --project backend/Hermes.Api
    ```
 
    Os valores ficam em `~/.microsoft/usersecrets/`, fora do repositório; o `appsettings.Development.json` não guarda segredos e a API não arranca sem eles. A chave JWT é gerada por cada developer: nunca reutilizar uma chave que já tenha estado no Git. Para outra configuração de base de dados existe também a variável de ambiente `ConnectionStrings__Default`.
@@ -255,6 +264,13 @@ curl -s http://localhost:5187/openapi/v1.json -o docs/openapi.json
 ## Comandos úteis (base de dados)
 
 - Parar: `docker compose down` (os dados mantêm-se)
+- Alterar a password do `sa` num contentor já criado, sem perder dados: mudar `MSSQL_SA_PASSWORD` no `.env` só tem efeito quando o volume de dados é criado pela primeira vez. Num volume existente a password altera-se por T-SQL (e depois atualiza-se o `.env` e a connection string dos user secrets):
+
+  ```bash
+  docker exec -it hermes-db /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P '<password atual>' -C -Q "ALTER LOGIN sa WITH PASSWORD='<password nova>'"
+  ```
+
+  Em imagens anteriores ao SQL Server 2022 CU14, o `sqlcmd` fica em `/opt/mssql-tools/bin/sqlcmd`.
 - Apagar tudo, incluindo os dados: `docker compose down -v` (depois, voltar a correr `dotnet ef database update`)
 - Ver os logs: `docker logs hermes-db --tail 20`
 

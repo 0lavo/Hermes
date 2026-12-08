@@ -4,36 +4,39 @@ namespace Hermes.Tests;
 
 // Guarda contra segredos versionados: a chave JWT e a password do SQL Server
 // vivem nos user secrets (ou em variáveis de ambiente), nunca nos appsettings.
+// Cada ficheiro é validado isoladamente: numa configuração combinada, o valor de
+// um ficheiro sobrepõe-se ao do outro e pode esconder um segredo.
 public class ConfigurationSecretsTests
 {
-    private static IConfiguration LoadSettings()
+    private static IConfiguration LoadSettings(string fileName)
     {
-        var builder = new ConfigurationBuilder().SetBasePath(AppContext.BaseDirectory);
-        foreach (var name in new[] { "appsettings.json", "appsettings.Development.json" })
-        {
-            var path = Path.Combine(AppContext.BaseDirectory, name);
-            Assert.True(File.Exists(path), $"{name} não foi copiado para a pasta de saída dos testes.");
-            builder.AddJsonFile(name);
-        }
+        var path = Path.Combine(AppContext.BaseDirectory, fileName);
+        Assert.True(File.Exists(path), $"{fileName} não foi copiado para a pasta de saída dos testes.");
 
-        return builder.Build();
+        return new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile(fileName)
+            .Build();
     }
 
-    [Fact]
-    public void JwtKey_NaoEstaNosAppsettings()
+    [Theory]
+    [InlineData("appsettings.json")]
+    [InlineData("appsettings.Development.json")]
+    public void JwtKey_NaoEstaNosAppsettings(string fileName)
     {
-        var settings = LoadSettings();
+        var settings = LoadSettings(fileName);
 
         Assert.True(
             string.IsNullOrWhiteSpace(settings["Jwt:Key"]),
-            "Jwt:Key não pode estar no repositório. Definir com `dotnet user-secrets set \"Jwt:Key\" <chave>`.");
+            $"{fileName} não pode conter Jwt:Key. Definir com `dotnet user-secrets set \"Jwt:Key\" <chave>`.");
     }
 
-    [Fact]
-    public void ConnectionString_DeDesenvolvimento_NaoTemPassword()
+    [Theory]
+    [InlineData("appsettings.json")]
+    [InlineData("appsettings.Development.json")]
+    public void ConnectionString_NaoTemPassword(string fileName)
     {
-        var settings = LoadSettings();
-        var connection = settings.GetConnectionString("Default") ?? string.Empty;
+        var connection = LoadSettings(fileName).GetConnectionString("Default") ?? string.Empty;
 
         Assert.DoesNotContain("Password=", connection, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Pwd=", connection, StringComparison.OrdinalIgnoreCase);
