@@ -85,6 +85,12 @@ async function handleSubmit() {
   if (await submitQuestion(draft.value)) draft.value = ''
 }
 
+function handleTextareaKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  void handleSubmit()
+}
+
 async function handleLeaveRoom() {
   await router.push({ name: 'MyRooms' })
 }
@@ -140,7 +146,7 @@ onBeforeUnmount(() => {
     <HermesHeader class="shrink-0">
       <ThemeToggle />
       <BaseButton
-        variant="secondary"
+        variant="danger"
         class="shrink-0"
         @click="handleLeaveRoom"
       >
@@ -161,18 +167,19 @@ onBeforeUnmount(() => {
         <div
           role="group"
           aria-label="Room options"
-          class="flex items-center justify-between gap-3 rounded-lg border border-rule bg-panel py-1.5 pl-3.5 pr-1.5 sm:justify-end"
+          class="flex items-center justify-between gap-3 rounded-lg border border-rule bg-panel px-3.5 py-2 sm:justify-end"
         >
           <p aria-live="polite" class="text-sm text-muted">
             Identity:
             <span class="font-semibold text-ink">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
           </p>
           <BaseButton
-            variant="ghost"
+            type="button"
+            variant="secondary"
             size="sm"
-            aria-label="Change identity"
-            class="text-biro!"
-            :disabled="checkingSession || isSubmitting"
+            class="shrink-0"
+            :aria-label="room.anonymous ? 'Change identity (currently Anonymous)' : 'Change identity (currently Visible)'"
+            :disabled="checkingSession || isSubmitting || isChangingIdentity"
             @click="isIdentityOpen = true"
           >
             Change
@@ -280,6 +287,7 @@ onBeforeUnmount(() => {
             :maxlength="QUESTION_MAX_LENGTH"
             placeholder="Type your question here..."
             :disabled="isSubmitting"
+            @keydown="handleTextareaKeydown"
             class="block w-full resize-y min-h-18 max-h-[25dvh] rounded-lg border border-rule-strong bg-panel
                    px-3.5 py-3 text-[15px] text-ink placeholder:text-muted
                    transition-colors duration-150
