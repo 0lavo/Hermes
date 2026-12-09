@@ -1,3 +1,4 @@
+using System.Globalization;
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Entities;
@@ -15,12 +16,15 @@ public class AuthController : ControllerBase
     private readonly HermesDbContext _db;
     private readonly IJwtTokenService _tokens;
     private readonly IGoogleTokenValidator _google;
+    private readonly FailedLoginTracker _failedLogins;
 
-    public AuthController(HermesDbContext db, IJwtTokenService tokens, IGoogleTokenValidator google)
+    public AuthController(
+        HermesDbContext db, IJwtTokenService tokens, IGoogleTokenValidator google, FailedLoginTracker failedLogins)
     {
         _db = db;
         _tokens = tokens;
         _google = google;
+        _failedLogins = failedLogins;
     }
 
     [HttpPost("register")]
@@ -56,6 +60,7 @@ public class AuthController : ControllerBase
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status401Unauthorized)]
+    // 429 também vem do bloqueio por tentativas falhadas nesta conta e IP, não só do limite geral.
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Login(LoginRequest request)
     {
@@ -64,12 +69,31 @@ public class AuthController : ControllerBase
 
         // Mesma resposta para e-mail inexistente e password errada (não revelar que e-mails existem).
         // Contas criadas só com Google não têm hash e não entram por password.
-        if (user?.PasswordHash is null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
+        var passwordOk = user?.PasswordHash is not null
+            && BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash);
+
+        var key = FailedLoginTracker.KeyFor(email, HttpContext.Connection.RemoteIpAddress?.ToString());
+
+        if (passwordOk)
         {
-            return Unauthorized(new { message = "E-mail ou password incorretos." });
+            // Quem sabe a password é o dono da conta: o bloqueio por falhas não o apanha.
+            _failedLogins.Reset(key);
+            return Ok(ToResponse(user!));
         }
 
-        return Ok(ToResponse(user));
+        // Só as tentativas falhadas ficam bloqueadas: um colega no mesmo IP não consegue trancar
+        // a conta de outra pessoa, porque a password correta continua a entrar.
+        if (_failedLogins.RetryAfter(key) is { } retryAfter)
+        {
+            Response.Headers.RetryAfter =
+                ((long)Math.Ceiling(retryAfter.TotalSeconds)).ToString(NumberFormatInfo.InvariantInfo);
+
+            return StatusCode(StatusCodes.Status429TooManyRequests,
+                new { message = "Demasiadas tentativas falhadas para esta conta. Tenta novamente daqui a pouco." });
+        }
+
+        _failedLogins.RegisterFailure(key);
+        return Unauthorized(new { message = "E-mail ou password incorretos." });
     }
 
     [HttpPost("google")]

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace Hermes.Api.Auth;
@@ -16,6 +17,10 @@ public static class AuthRateLimiting
     public static IServiceCollection AddAuthRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<RateLimitOptions>(configuration.GetSection(RateLimitOptions.SectionName));
+
+        // O relógio é injetado para os testes conseguirem avançar a janela do bloqueio.
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<FailedLoginTracker>();
 
         services.AddRateLimiter(options =>
         {
@@ -67,9 +72,13 @@ public sealed class RateLimitOptions
 {
     public const string SectionName = "RateLimiting";
 
-    public AuthEndpointRateLimit Login { get; set; } = new(5, 60);
-    public AuthEndpointRateLimit Register { get; set; } = new(5, 300);
-    public AuthEndpointRateLimit Google { get; set; } = new(10, 60);
+    // Limites por IP pensados para uma turma inteira atrás do mesmo IP público da escola.
+    public AuthEndpointRateLimit Login { get; set; } = new(120, 60);
+    public AuthEndpointRateLimit Register { get; set; } = new(120, 300);
+    public AuthEndpointRateLimit Google { get; set; } = new(150, 60);
+
+    // Falhas de uma conta a partir do mesmo IP antes do bloqueio temporário (FailedLoginTracker).
+    public AuthEndpointRateLimit LoginFailures { get; set; } = new(10, 300);
 }
 
 public sealed class AuthEndpointRateLimit

@@ -152,7 +152,9 @@ O endpoint `/api/auth/me` permite ao frontend validar o JWT e recuperar os dados
 
 O Logout atual limpa a sessão no cliente, mas não revoga o JWT no servidor.
 
-**Limite de tentativas:** os três endpoints de autenticação usam as políticas de rate limiting nativas do ASP.NET Core, uma partição por IP do cliente e limite por endpoint: `auth-login` 5 pedidos por 60 s, `auth-register` 5 por 300 s e `auth-google` 10 por 60 s. Acima do limite a resposta é `429 Too Many Requests` com `{ "message": "..." }` e o cabeçalho `Retry-After`. Esgotar o limite de um endpoint não afeta os outros (nem `/api/auth/me`). Os valores estão na secção `RateLimiting` do `appsettings.json`.
+**Limite de tentativas:** os três endpoints de autenticação usam as políticas de rate limiting nativas do ASP.NET Core, uma partição por IP do cliente e limite por endpoint: `auth-login` 120 pedidos por 60 s, `auth-register` 120 por 300 s e `auth-google` 150 por 60 s — o suficiente para uma turma inteira (50+ alunos) a entrar em simultâneo pelo mesmo IP público da escola. Acima do limite a resposta é `429 Too Many Requests` com `{ "message": "..." }` e o cabeçalho `Retry-After`. Esgotar o limite de um endpoint não afeta os outros (nem `/api/auth/me`). Os valores estão na secção `RateLimiting` do `appsettings.json`.
+
+**Tentativas falhadas de login:** além do teto geral, o login conta as falhas por e-mail + IP. Ao fim de 10 falhas em 300 s (`RateLimiting:LoginFailures`), as tentativas seguintes para essa conta a partir desse IP recebem `429` com `Retry-After` até a janela abrir. A password correta entra **sempre** (`200`) e limpa o contador, para que ninguém consiga trancar a conta de outra pessoa a partir do IP partilhado da escola; e-mail inexistente segue exatamente a mesma sequência de respostas, para não permitir descobrir contas. Os contadores vivem em memória, por processo (reiniciar a API limpa-os) e ainda não consideram `X-Forwarded-For`: atrás de um proxy reverso todos os clientes aparecem com o IP do proxy enquanto não se ativar `UseForwardedHeaders` (T06).
 
 Configuração (`backend/Hermes.Api`):
 
