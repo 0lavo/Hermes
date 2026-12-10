@@ -1,8 +1,8 @@
-
 <script setup lang="ts">
 import { ref } from 'vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 import { register, loginWithGoogle } from '@/services/authService'
@@ -85,91 +85,95 @@ async function handleGoogleCredential(idToken: string) {
     isLoading.value = false
   }
 }
-
 </script>
 
 <template>
   <main class="min-h-screen flex flex-col">
-    <HermesHeader />
+    <HermesHeader>
+      <ThemeToggle />
+    </HermesHeader>
 
     <div class="flex flex-1 items-center justify-center px-4 py-10">
-    <div class="w-full max-w-sm rounded-xl border border-rule bg-panel p-6 sm:p-8 shadow-[0_8px_24px_-12px_rgb(11_14_20/0.18)]">
+      <div class="w-full max-w-sm rounded-xl border border-rule bg-panel p-6 sm:p-8 shadow-[0_8px_24px_-12px_rgb(11_14_20/0.18)]">
 
+        <h1 class="text-[26px] font-bold tracking-tight text-ink mb-6">
+          Criar conta
+        </h1>
 
-      <h1 class="text-[26px] font-bold tracking-tight text-ink mb-6">
-        Criar conta
-      </h1>
-
-    <form class="flex flex-col gap-5" @submit.prevent="handleRegister">
-        <BaseInput
+        <form class="flex flex-col gap-5" @submit.prevent="handleRegister">
+          <BaseInput
             v-model="name"
             type="text"
             label="Nome completo"
             placeholder="Introduz o teu nome"
             autocomplete="name"
             required
-        />
-        <BaseInput
-          v-model="email"
-          type="email"
-          label="Email"
-          placeholder="exemplo@email.com"
-          required
-        />
+          />
 
-        <BaseInput
-          v-model="password"
-          type="password"
-          label="Palavra-passe"
-          required
-        />
+          <BaseInput
+            v-model="email"
+            type="email"
+            label="Email"
+            placeholder="exemplo@email.com"
+            required
+          />
 
-        <BaseInput
-          v-model="confirmPassword"
-          type="password"
-          label="Confirmar palavra-passe"
-          required
-        />
+          <BaseInput
+            v-model="password"
+            type="password"
+            label="Palavra-passe"
+            autocomplete="new-password"
+            password-toggle
+            required
+          />
 
-        <p
-        v-if="errorMessage"
-        role="alert"
-        class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen"
-        >
-        {{ errorMessage }}
-        </p>
+          <BaseInput
+            v-model="confirmPassword"
+            type="password"
+            label="Confirmar palavra-passe"
+            autocomplete="new-password"
+            password-toggle
+            required
+          />
 
-        <BaseButton
-        type="submit"
-        variant="primary"
-        block
-        :disabled="isLoading"
-        >
-        {{ isLoading ? 'A criar conta...' : 'Criar conta' }}
-        </BaseButton>
-      </form>
+          <p
+            v-if="errorMessage"
+            role="alert"
+            class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen"
+          >
+            {{ errorMessage }}
+          </p>
 
+          <BaseButton
+            type="submit"
+            variant="primary"
+            block
+            :disabled="isLoading"
+          >
+            {{ isLoading ? 'A criar conta...' : 'Criar conta' }}
+          </BaseButton>
+        </form>
 
-      <div class="my-6 flex items-center gap-4">
-        <div class="h-px flex-1 bg-rule"></div>
+        <div class="my-6 flex items-center gap-4">
+          <div class="h-px flex-1 bg-rule"></div>
 
-        <span class="text-xs font-medium text-muted">
+          <span class="text-xs font-medium text-muted">
             ou
-        </span>
+          </span>
 
-        <div class="h-px flex-1 bg-rule"></div>
+          <div class="h-px flex-1 bg-rule"></div>
         </div>
 
         <GoogleLoginButton @credential="handleGoogleCredential" />
 
-      <p class="text-sm text-center text-muted mt-6">
-        Já tens conta?
-        <RouterLink to="/login" class="rounded-sm font-semibold text-biro underline-offset-4 hover:underline">
-          Iniciar sessão
-        </RouterLink>
-      </p>
+        <p class="text-sm text-center text-muted mt-6">
+          Já tens conta?
+          <RouterLink to="/login" class="rounded-sm font-semibold text-biro underline-offset-4 hover:underline">
+            Iniciar sessão
+          </RouterLink>
+        </p>
 
-    </div>
+      </div>
     </div>
   </main>
 </template>
