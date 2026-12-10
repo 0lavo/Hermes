@@ -81,7 +81,7 @@ watch(actionStatus, (status) => {
 })
 
 async function handleSubmit() {
-  if (!room.value || checkingSession.value || isChangingIdentity.value) return
+  if (!room.value || checkingSession.value || isChangingIdentity.value || loadError.value) return
   if (await submitQuestion(draft.value)) draft.value = ''
 }
 
