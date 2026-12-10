@@ -2,6 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Hermes.Api.Auth;
+using Hermes.Api.Data;
+using Hermes.Api.Entities;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -61,7 +64,28 @@ public class FailedLoginTests
     }
 
     [Fact]
-    public async Task PasswordCorreta_DuranteOBloqueio_EntraELimpaOContador()
+    public async Task PasswordCorreta_AntesDoLimite_EntraELimpaOContador()
+    {
+        using var factory = new FailureLimitsFactory();
+        var email = factory.SeedPasswordUsers(1)[0];
+        var client = factory.CreateClientFromIp(SchoolIp);
+
+        for (var i = 0; i < 9; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized,
+                (await LoginAsync(client, email, WrongPassword)).StatusCode);
+        }
+
+        // Antes do limite, quem sabe a password prova que é o dono: entra e limpa as falhas.
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, email, Password)).StatusCode);
+
+        // Com o contador limpo, uma falha volta a ser uma simples 401 (e não 429).
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await LoginAsync(client, email, WrongPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task DuranteOBloqueio_AteAPasswordCorretaRecebe429_EODonoVoltaDepoisDaJanela()
     {
         using var factory = new FailureLimitsFactory();
         var email = factory.SeedPasswordUsers(1)[0];
@@ -69,12 +93,90 @@ public class FailedLoginTests
 
         await AssertBlockedAsync(client, email);
 
-        // O dono da conta não pode ficar de fora por causa de quem falhou no mesmo IP.
-        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, email, Password)).StatusCode);
+        // O bloqueio é avaliado antes do BCrypt, para não gastar CPU com hashing: durante a janela
+        // todas as tentativas são recusadas, incluindo esta com a password certa.
+        Assert.Equal(HttpStatusCode.TooManyRequests,
+            (await LoginAsync(client, email, Password)).StatusCode);
 
-        // Com o contador limpo, uma falha volta a ser uma simples 401.
+        // Passada a janela, o dono entra e o contador fica limpo: o bloqueio não é permanente.
+        factory.Time.Advance(TimeSpan.FromSeconds(301));
+
+        Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, email, Password)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized,
             (await LoginAsync(client, email, WrongPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task TentativasBloqueadas_NaoContamNemProlongamABloqueio()
+    {
+        using var factory = new FailureLimitsFactory();
+        var email = factory.SeedPasswordUsers(1)[0];
+        var client = factory.CreateClientFromIp(SchoolIp);
+
+        await AssertBlockedAsync(client, email);
+
+        // 250 s depois do bloqueio, uma rajada de tentativas rejeitadas.
+        factory.Time.Advance(TimeSpan.FromSeconds(250));
+        for (var i = 0; i < 20; i++)
+        {
+            var rejected = await LoginAsync(client, email, WrongPassword);
+
+            Assert.Equal(HttpStatusCode.TooManyRequests, rejected.StatusCode);
+
+            // A janela continua ancorada na última falha contabilizada, não nesta tentativa.
+            var retryAfter = rejected.Headers.RetryAfter!.Delta!.Value;
+            Assert.InRange(retryAfter.TotalSeconds, 1, 60);
+        }
+
+        // Aos 301 s do bloqueio original a conta volta a tentar: 401, não 429.
+        factory.Time.Advance(TimeSpan.FromSeconds(51));
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await LoginAsync(client, email, WrongPassword)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Bloqueio_NaoChegaACorrerOBCrypt()
+    {
+        using var factory = new FailureLimitsFactory();
+        const string email = "hash-invalido@hermes.pt";
+
+        // Hash de propósito inválido: o BCrypt.Net lança com um salt inválido, por isso um 429
+        // limpo no pedido bloqueado prova que a verificação da password não chegou a correr.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HermesDbContext>();
+            db.Users.Add(new User { Name = "Aluno", Email = email, PasswordHash = "nao-e-um-hash-bcrypt" });
+            db.SaveChanges();
+        }
+
+        var client = factory.CreateClientFromIp(SchoolIp);
+
+        // Controlo, a partir de outro IP (sem bloqueio): o mesmo pedido chega ao BCrypt e rebenta,
+        // porque o hash é inválido. É essa a prova de que no pedido bloqueado o BCrypt não corre.
+        var otherIp = factory.CreateClientFromIp("198.51.100.30");
+        try
+        {
+            var unblocked = await LoginAsync(otherIp, email, WrongPassword);
+            Assert.Fail($"O hash inválido devia impedir o login sem bloqueio (devolveu {unblocked.StatusCode}).");
+        }
+        catch (Exception ex) when (ex is not Xunit.Sdk.FailException)
+        {
+            // O TestServer propaga a exceção do BCrypt: confirma explicitamente a premissa.
+        }
+
+        // O bloqueio é semeado diretamente no tracker: qualquer tentativa por HTTP chegaria ao
+        // BCrypt e rebentava com o hash inválido, que é precisamente o que não deve acontecer.
+        var tracker = factory.Services.GetRequiredService<FailedLoginTracker>();
+        var key = FailedLoginTracker.KeyFor(email, SchoolIp);
+        for (var i = 0; i < 10; i++)
+        {
+            tracker.RegisterFailure(key);
+        }
+
+        var blocked = await LoginAsync(client, email, WrongPassword);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.True(blocked.Headers.Contains("Retry-After"));
     }
 
     [Fact]

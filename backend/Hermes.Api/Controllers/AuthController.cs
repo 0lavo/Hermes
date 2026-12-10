@@ -65,24 +65,11 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Login(LoginRequest request)
     {
         var email = request.Email.Trim().ToLowerInvariant();
-        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == email);
-
-        // Mesma resposta para e-mail inexistente e password errada (não revelar que e-mails existem).
-        // Contas criadas só com Google não têm hash e não entram por password.
-        var passwordOk = user?.PasswordHash is not null
-            && BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash);
-
         var key = FailedLoginTracker.KeyFor(email, HttpContext.Connection.RemoteIpAddress?.ToString());
 
-        if (passwordOk)
-        {
-            // Quem sabe a password é o dono da conta: o bloqueio por falhas não o apanha.
-            _failedLogins.Reset(key);
-            return Ok(ToResponse(user!));
-        }
-
-        // Só as tentativas falhadas ficam bloqueadas: um colega no mesmo IP não consegue trancar
-        // a conta de outra pessoa, porque a password correta continua a entrar.
+        // O bloqueio por conta + IP vem antes de tudo o resto: um pedido já bloqueado responde 429
+        // sem ir à base de dados e sem gastar CPU com BCrypt. Como não regista falha, também não
+        // reinicia a janela: o bloqueio abre sempre 300 s depois da última falha contabilizada.
         if (_failedLogins.RetryAfter(key) is { } retryAfter)
         {
             Response.Headers.RetryAfter =
@@ -92,6 +79,23 @@ public class AuthController : ControllerBase
                 new { message = "Demasiadas tentativas falhadas para esta conta. Tenta novamente daqui a pouco." });
         }
 
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == email);
+
+        // Mesma resposta para e-mail inexistente e password errada (não revelar que e-mails existem).
+        // Contas criadas só com Google não têm hash e não entram por password.
+        var passwordOk = user?.PasswordHash is not null
+            && BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash);
+
+        if (passwordOk)
+        {
+            // Quem sabe a password é o dono da conta: as falhas anteriores deixam de contar.
+            _failedLogins.Reset(key);
+            return Ok(ToResponse(user!));
+        }
+
+        // Só as falhas chegam aqui: uma password correta entra sempre que a conta não esteja
+        // bloqueada. O bloqueio fica limitado a esta conta e a este IP, por isso um colega no IP
+        // da escola não tranca a conta de outra pessoa em definitivo.
         _failedLogins.RegisterFailure(key);
         return Unauthorized(new { message = "E-mail ou password incorretos." });
     }

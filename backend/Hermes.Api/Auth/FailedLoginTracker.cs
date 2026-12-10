@@ -6,9 +6,12 @@ namespace Hermes.Api.Auth;
 
 // Conta as tentativas de login falhadas por e-mail + IP (issue #28).
 //
-// O objetivo é travar quem tenta adivinhar a password de uma conta a partir do mesmo IP,
-// sem deixar que isso sirva para trancar a conta de outra pessoa: o bloqueio só recusa
-// tentativas que já falhavam, e uma password correta entra sempre e limpa o contador.
+// O objetivo é travar quem tenta adivinhar a password de uma conta a partir do mesmo IP.
+// O bloqueio é consultado em AuthController.Login antes do BCrypt: durante a janela todas as
+// tentativas dessa conta a partir desse IP recebem 429 (mesmo com a password correta), sem custo
+// de hashing. As tentativas recusadas não contam nem reiniciam a janela, por isso o bloqueio
+// nunca dura mais do que a janela a partir da última falha. Uma password correta fora do
+// bloqueio entra e limpa o contador.
 //
 // O estado vive em memória, no processo da API: reiniciar o servidor limpa os contadores.
 public sealed class FailedLoginTracker
