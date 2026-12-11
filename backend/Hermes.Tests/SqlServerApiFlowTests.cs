@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Hermes.Api.Entities;
@@ -77,6 +78,28 @@ public class SqlServerApiFlowTests : IClassFixture<SqlServerHermesApiFactory>
         Assert.Equal(2, sessions.Count);
         Assert.NotNull(sessions[0].EndedAt);
         Assert.Null(sessions[1].EndedAt);
+    }
+
+    [SqlServerFact]
+    public async Task DoisStartsEmParalelo_UmaSessaoCriadaEOutroPedidoRecebe409()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var created = await owner.PostAsync("/api/sessions", null);
+        created.EnsureSuccessStatusCode();
+        var room = (await created.Content.ReadFromJsonAsync<RoomDto>())!;
+
+        // O check "já existe sessão ativa" deixa os dois pedidos passar: quem os separa é o índice
+        // único filtrado do SQL Server, e o segundo cai no catch do DbUpdateException.
+        var startUrl = $"/api/sessions/{room.Code}/start";
+        var responses = await Task.WhenAll(
+            owner.PostAsync(startUrl, null),
+            owner.PostAsync(startUrl, null));
+
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.Conflict));
+
+        await using var db = _factory.CreateDbContext();
+        Assert.Equal(1, await db.Sessions.CountAsync(s => s.Room.Code == room.Code));
     }
 
     [SqlServerFact]
