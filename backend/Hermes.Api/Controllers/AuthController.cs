@@ -68,9 +68,11 @@ public class AuthController : ControllerBase
         var key = FailedLoginTracker.KeyFor(email, HttpContext.Connection.RemoteIpAddress?.ToString());
 
         // O bloqueio por conta + IP vem antes de tudo o resto: um pedido já bloqueado responde 429
-        // sem ir à base de dados e sem gastar CPU com BCrypt. Como não regista falha, também não
-        // reinicia a janela: o bloqueio abre sempre 300 s depois da última falha contabilizada.
-        if (_failedLogins.RetryAfter(key) is { } retryAfter)
+        // sem ir à base de dados e sem gastar CPU com BCrypt. A tentativa admitida é contabilizada
+        // no mesmo lock que a decide, por isso pedidos paralelos não ultrapassam o limite; as
+        // bloqueadas não contam nem reiniciam a janela: o bloqueio abre sempre 300 s depois da
+        // última falha contabilizada.
+        if (_failedLogins.TryRegisterAttempt(key) is { } retryAfter)
         {
             Response.Headers.RetryAfter =
                 ((long)Math.Ceiling(retryAfter.TotalSeconds)).ToString(NumberFormatInfo.InvariantInfo);
@@ -93,10 +95,9 @@ public class AuthController : ControllerBase
             return Ok(ToResponse(user!));
         }
 
-        // Só as falhas chegam aqui: uma password correta entra sempre que a conta não esteja
-        // bloqueada. O bloqueio fica limitado a esta conta e a este IP, por isso um colega no IP
-        // da escola não tranca a conta de outra pessoa em definitivo.
-        _failedLogins.RegisterFailure(key);
+        // Só as falhas chegam aqui: a tentativa já foi contabilizada na admissão e uma password
+        // correta acima apaga-a com Reset. O bloqueio fica limitado a esta conta e a este IP, por
+        // isso um colega no IP da escola não tranca a conta de outra pessoa em definitivo.
         return Unauthorized(new { message = "E-mail ou password incorretos." });
     }
 

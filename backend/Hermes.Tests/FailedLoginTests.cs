@@ -170,13 +170,39 @@ public class FailedLoginTests
         var key = FailedLoginTracker.KeyFor(email, SchoolIp);
         for (var i = 0; i < 10; i++)
         {
-            tracker.RegisterFailure(key);
+            Assert.Null(tracker.TryRegisterAttempt(key));
         }
 
         var blocked = await LoginAsync(client, email, WrongPassword);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
         Assert.True(blocked.Headers.Contains("Retry-After"));
+    }
+
+    // A corrida real era entre pedidos: cada um consultava o bloqueio e só contava a falha depois
+    // do BCrypt, por isso 40 pedidos em paralelo passavam todos. Agora a admissão decide e conta
+    // no mesmo lock, e o limite tem de ser exatamente respeitado.
+    [Fact]
+    public async Task PedidosParalelos_NaoUltrapassamOLimiteDeFalhas()
+    {
+        using var factory = new FailureLimitsFactory();
+        var email = factory.SeedPasswordUsers(1)[0];
+        var client = factory.CreateClientFromIp(SchoolIp);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 40)
+            .Select(_ => LoginAsync(client, email, WrongPassword)));
+
+        Assert.Equal(10, responses.Count(r => r.StatusCode == HttpStatusCode.Unauthorized));
+        Assert.Equal(30, responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests));
+        Assert.All(responses, response => Assert.True(
+            response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.TooManyRequests,
+            $"Resposta inesperada: {(int)response.StatusCode}"));
+
+        // E o bloqueio ficou mesmo fechado: a tentativa seguinte, já sem paralelismo, é 429.
+        var blocked = await LoginAsync(client, email, WrongPassword);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
+        Assert.InRange(blocked.Headers.RetryAfter!.Delta!.Value.TotalSeconds, 1, 300);
     }
 
     [Fact]

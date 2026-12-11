@@ -21,4 +21,9 @@
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Os testes de limpeza do FailedLoginTracker leem o número de chaves guardadas em memória. -->
+    <InternalsVisibleTo Include="Hermes.Tests" />
+  </ItemGroup>
+
 </Project>
