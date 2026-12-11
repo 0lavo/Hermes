@@ -44,7 +44,6 @@ public sealed class FailedLoginTracker
     {
         var limit = _options.Value.LoginFailures;
         var window = TimeSpan.FromSeconds(limit.WindowSeconds);
-        var now = _time.GetUtcNow();
 
         // Um limite não positivo bloquearia todas as tentativas: não vale a pena guardar estado.
         if (limit.PermitLimit <= 0)
@@ -54,6 +53,7 @@ public sealed class FailedLoginTracker
 
         lock (_gate)
         {
+            var now = _time.GetUtcNow();
             SweepExpired(now, window);
 
             if (!_failures.TryGetValue(key, out var attempts))
