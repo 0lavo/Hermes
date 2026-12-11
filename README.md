@@ -169,7 +169,28 @@ Configuração (`backend/Hermes.Api`):
 - `Google:ClientId` (em `appsettings.json`): Client ID do projeto Hermes no Google Cloud. Não é um segredo. Enquanto a aplicação estiver em modo de teste, apenas as contas autorizadas podem entrar com Google.
 - CORS: a API aceita pedidos do frontend em `http://localhost:5173`.
 
-Os testes de integração (`dotnet test`, em `backend/`) usam uma base de dados em memória e uma Google simulada, pelo que não precisam do Docker nem de internet.
+## Testes
+
+A partir de `backend/`:
+
+```bash
+cd backend
+dotnet test
+```
+
+Os testes de integração usam uma base de dados em memória e uma Google simulada, pelo que não precisam do Docker nem de internet. Os testes marcados com `Category=SqlServer` correm contra o SQL Server real e ficam em `skip` enquanto a variável `HERMES_TESTS_SQLSERVER` não existir.
+
+### Testes de integração com SQL Server real
+
+Estes testes validam o que o InMemory não reproduz: o esquema criado pelas migrações (índices únicos, índice filtrado da sessão ativa, chaves compostas, cascatas das chaves estrangeiras), o fluxo completo da API persistido na base de dados e as datas em UTC. Com o `hermes-db` do `docker compose` a correr:
+
+```bash
+cd backend
+HERMES_TESTS_SQLSERVER="Server=127.0.0.1,1433;Database=HermesTests;User Id=sa;Password=a-password-do-.env;TrustServerCertificate=True" \
+  dotnet test --filter Category=SqlServer
+```
+
+Cada classe de testes cria a sua própria base de dados descartável (com as migrações aplicadas) e elimina-a no fim. O catálogo indicado na variável nunca é usado tal como está e a base de dados de desenvolvimento fica intacta. Sem a variável, `dotnet test` corre a suíte normal e apresenta estes testes como `skipped`.
 
 ## Salas (API)
 

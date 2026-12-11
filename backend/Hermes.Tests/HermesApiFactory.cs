@@ -35,7 +35,7 @@ public class HermesApiFactory : WebApplicationFactory<Program>
 
         builder.ConfigureServices(services =>
         {
-            services.AddDbContext<HermesDbContext>(options => options.UseInMemoryDatabase(_dbName));
+            ConfigureDatabase(services);
 
             // Troca a validação real da Google pela simulada.
             services.RemoveAll<IGoogleTokenValidator>();
@@ -51,6 +51,11 @@ public class HermesApiFactory : WebApplicationFactory<Program>
             services.Configure<RateLimitOptions>(ConfigureRateLimits);
         });
     }
+
+    // A base de dados dos testes é substituível: os testes de integração com SQL Server real
+    // derivam desta fábrica e apontam-na para uma base de dados descartável (SqlServerHermesApiFactory).
+    protected virtual void ConfigureDatabase(IServiceCollection services)
+        => services.AddDbContext<HermesDbContext>(options => options.UseInMemoryDatabase(_dbName));
 
     // Os testes existentes fazem muitos registos (29 numa só classe): limites largos por omissão.
     // Os testes de rate limiting derivam desta fábrica e apertam os limites.
