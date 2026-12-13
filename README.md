@@ -161,13 +161,29 @@ O Logout atual limpa a sessão no cliente, mas não revoga o JWT no servidor.
 - **Durante o bloqueio recusa todas as tentativas dessa conta nesse IP**, incluindo com a password correta — é a contrapartida de recusar sem hashing. O dono da conta pode ficar até 300 s sem entrar a partir desse IP, mas nunca fica trancado de forma permanente nem a partir de outros IPs. Fora do bloqueio, a password correta entra (`200`) e limpa as falhas anteriores.
 - **Sem enumeração de contas:** um e-mail inexistente segue exatamente a mesma sequência de respostas (401, depois 429).
 
-Os contadores vivem em memória, por processo (reiniciar a API limpa-os) e ainda não consideram `X-Forwarded-For`: atrás de um proxy reverso todos os clientes aparecem com o IP do proxy enquanto não se ativar `UseForwardedHeaders` (T06).
+Os contadores vivem em memória, por processo (reiniciar a API limpa-os). Atrás de um proxy reverso, todos os clientes aparecem com o IP do proxy, a menos que se defina `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (ver "Produção").
 
 Configuração (`backend/Hermes.Api`):
 
 - `Jwt:Key`: em desenvolvimento vem dos user secrets do projeto (`dotnet user-secrets`, ver passo 3). Em produção tem de ser definida pela variável de ambiente `Jwt__Key` (mínimo 32 caracteres), senão a API não arranca.
 - `Google:ClientId` (em `appsettings.json`): Client ID do projeto Hermes no Google Cloud. Não é um segredo. Enquanto a aplicação estiver em modo de teste, apenas as contas autorizadas podem entrar com Google.
-- CORS: a API aceita pedidos do frontend em `http://localhost:5173`.
+- CORS: só aceita as origens de `Cors:AllowedOrigins`. Em desenvolvimento é `http://localhost:5173` (no `appsettings.Development.json`). Em produção, ver "Produção".
+
+## Produção
+
+Fora de Development, a API lê a configuração das variáveis de ambiente. Sem as três primeiras, não arranca.
+
+| Variável | Para quê |
+|---|---|
+| `ConnectionStrings__Default` | Ligação ao SQL Server, com a password. Nunca nos appsettings |
+| `Jwt__Key` | Chave que assina os tokens (mínimo 32 caracteres) |
+| `Cors__AllowedOrigins__0` | URL do frontend, sem `/` no fim (ex.: `https://hermes.exemplo.pt`). Se houver mais: `__1`, `__2`… |
+| `AllowedHosts` | Domínios aceites para a API (ex.: `api.hermes.exemplo.pt`). Por defeito, `*` |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` se a API estiver atrás de um proxy reverso (nginx, Azure, Render…). A API passa a ler o IP real do `X-Forwarded-For` (usado pelo rate limit) e o `https` do `X-Forwarded-Proto`. ⚠ Só se a API não for acessível diretamente, sem passar pelo proxy. Se for, qualquer cliente pode falsificar o IP e fugir ao rate limit |
+
+- **HTTPS:** fora de Development, a API redireciona HTTP para HTTPS e envia o cabeçalho HSTS.
+- **Logs:** em `Information`, com o ASP.NET Core e o EF Core em `Warning` (o SQL não fica nos logs). O código da API não escreve tokens nem passwords nos logs.
+- **Runtime:** .NET 10.0.16 ou mais recente (CVE-2026-128145).
 
 ## Testes
 
