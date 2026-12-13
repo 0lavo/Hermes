@@ -41,9 +41,15 @@ public class RoomHub : Hub
         }
 
         var group = RoomNotifier.SessionGroup(access.Session!.Id);
+        var roomCode = code.Trim();
+        if (Context.Items.TryGetValue(roomCode, out var previous) && previous is string oldGroup && oldGroup != group)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, oldGroup);
+        }
+
         await Groups.AddToGroupAsync(Context.ConnectionId, group);
         // O LeaveRoom recebe o código, por isso guarda-se em que grupo esta ligação entrou por essa sala.
-        Context.Items[code.Trim()] = group;
+        Context.Items[roomCode] = group;
     }
 
     public async Task LeaveRoom(string code)

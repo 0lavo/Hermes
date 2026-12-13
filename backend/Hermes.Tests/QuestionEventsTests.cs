@@ -1,7 +1,10 @@
 using System.Net.Http.Json;
+using Hermes.Api.Data;
+using Hermes.Api.Hubs;
 using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -182,6 +185,34 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
 
         await hub.InvokeAsync("LeaveRoom", room.Code); // um evento para esta ligação chegaria antes desta resposta
         Assert.Empty(texts);
+    }
+
+    [Fact]
+    public async Task JoinRoom_MesmaLigacaoAposReabrir_RecebeApenasEventosDaNovaSessao()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await using var hub = await ConnectAsync(owner, room.Code);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HermesDbContext>();
+        var notifier = scope.ServiceProvider.GetRequiredService<IRoomNotifier>();
+        int ActiveSessionId() => db.Sessions
+            .Where(s => s.Room.Code == room.Code && s.EndedAt == null)
+            .Select(s => s.Id).Single();
+
+        var previous = ActiveSessionId();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+        await hub.InvokeAsync("JoinRoom", room.Code);
+
+        var received = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        hub.On<RemovedPayload>("QuestionRemoved", e => received.Enqueue(e.Id));
+        // Simula um evento atrasado da sessão anterior antes do evento da nova sessão.
+        await notifier.QuestionRemovedAsync(previous, 1);
+        await notifier.QuestionRemovedAsync(ActiveSessionId(), 2);
+        await hub.InvokeAsync("LeaveRoom", room.Code);
+
+        Assert.Equal(2, Assert.Single(received));
     }
 
     private sealed record RemovedPayload(int Id);
