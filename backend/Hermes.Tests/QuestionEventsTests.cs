@@ -135,6 +135,55 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
         Assert.DoesNotContain("Antes", texts);
     }
 
+    // SEC-07: depois de encerrar e reabrir a sala, uma ligação que entrou na sessão antiga não recebe
+    // os eventos da nova. Quem chama o JoinRoom depois de reabrir fica no grupo da sessão nova.
+    [Fact]
+    public async Task Reabrir_LigacaoDaSessaoAntiga_NaoRecebeEventosDaNova()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code);
+
+        await using var oldHub = await ConnectAsync(student, room.Code);
+        var oldTexts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        oldHub.On<QuestionDto>("QuestionChanged", q => oldTexts.Enqueue(q.Text));
+
+        (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+        await student.JoinAsync(room.Code);
+
+        await using var newHub = await ConnectAsync(owner, room.Code);
+        var received = new TaskCompletionSource();
+        newHub.On<QuestionDto>("QuestionChanged", q => { if (q.Text == "Sessão nova") received.TrySetResult(); });
+
+        await student.CreateQuestionAsync(room.Code, "Sessão nova");
+
+        await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await oldHub.InvokeAsync("LeaveRoom", room.Code); // um evento para a ligação antiga chegaria antes desta resposta
+        Assert.Empty(oldTexts);
+    }
+
+    // O LeaveRoom tira a ligação do grupo da sessão: deixa de receber os eventos da sala.
+    [Fact]
+    public async Task LeaveRoom_DeixaDeReceberEventos()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code);
+
+        await using var hub = await ConnectAsync(owner, room.Code);
+        var texts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        hub.On<QuestionDto>("QuestionChanged", q => texts.Enqueue(q.Text));
+
+        await hub.InvokeAsync("LeaveRoom", room.Code);
+        await student.CreateQuestionAsync(room.Code, "Depois de sair");
+
+        await hub.InvokeAsync("LeaveRoom", room.Code); // um evento para esta ligação chegaria antes desta resposta
+        Assert.Empty(texts);
+    }
+
     private sealed record RemovedPayload(int Id);
 
     // Liga ao hub como o utilizador e entra no grupo da sala (o servidor de testes não tem WebSockets: long polling).

@@ -208,7 +208,7 @@ public class SessionsController : ControllerBase
         await _db.SaveChangesAsync();
 
         // Avisa todos os que estão na sala: os alunos saem do ecrã da sessão.
-        await _notifier.SessionEndedAsync(room.Code);
+        await _notifier.SessionEndedAsync(session.Id, room.Code);
 
         return Ok(new RoomDto(room.Code, room.Name, "ended", room.CreatedAt));
     }
