@@ -79,11 +79,19 @@ builder.Services.AddSignalR();
 // --- Rate limiting dos endpoints de login, registo e Google (issue #28) ---
 builder.Services.AddAuthRateLimiting(builder.Configuration);
 
-// --- CORS: frontend Vue em desenvolvimento (Vite) ---
+// --- CORS: só o frontend configurado (Cors:AllowedOrigins) ---
+// Em produção vem da variável de ambiente Cors__AllowedOrigins__0 (e __1, __2... se houver mais).
+var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [];
+if (corsOrigins.Length == 0 && !builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing"))
+{
+    throw new InvalidOperationException(
+        "Cors:AllowedOrigins em falta. Em produção definir a variável de ambiente Cors__AllowedOrigins__0 com o URL do frontend (ex.: https://hermes.exemplo.pt).");
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("Frontend", policy => policy
-        .WithOrigins("http://localhost:5173")
+        .WithOrigins(corsOrigins)
         .AllowAnyHeader()
         .AllowAnyMethod()
         .AllowCredentials());
@@ -99,6 +107,8 @@ if (app.Environment.IsDevelopment())
 }
 else
 {
+    // Diz ao browser para só usar HTTPS neste domínio nos próximos pedidos (30 dias por defeito).
+    app.UseHsts();
     // Em desenvolvimento o frontend usa http://localhost; o redirecionamento partiria o CORS.
     app.UseHttpsRedirection();
 }
