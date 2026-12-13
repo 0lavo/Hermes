@@ -250,8 +250,8 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 
 | Método (cliente → servidor) | O que faz | Erros (`HubException`) |
 |---|---|---|
-| `JoinRoom(code)` | Entra no grupo da sala. Só para o dono ou para um participante da sessão ativa (fazer primeiro o `join` por REST) | Sala não encontrada · sem sessão ativa · não entrou na sala |
-| `LeaveRoom(code)` | Sai do grupo da sala | |
+| `JoinRoom(code)` | Entra no grupo da **sessão ativa** da sala. Só para o dono ou para um participante dessa sessão (fazer primeiro o `join` por REST). O dono também precisa de uma sessão ativa | Sala não encontrada · sem sessão ativa · não entrou na sala |
+| `LeaveRoom(code)` | Sai do grupo em que esta ligação entrou por essa sala | |
 
 | Evento (servidor → cliente) | Payload | Quando |
 |---|---|---|
@@ -261,6 +261,7 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 
 - **Anonimato:** alunos e professor veem o nome dos autores visíveis. O servidor devolve `author: null` para dúvidas anónimas em todos os clientes. A escolha fica registada no momento da submissão.
 - **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}` (se vier `ended`, a sala encerrou durante a quebra) e o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
+- **Grupos por sessão (SEC-07):** o grupo é a sessão e não a sala. Se a sala for encerrada e reaberta, uma ligação que entrou na sessão antiga não recebe os eventos da nova. Para os receber, o cliente tem de chamar o `JoinRoom` outra vez (e o aluno tem de fazer antes o `join` na sessão nova).
 - Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 - **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
 

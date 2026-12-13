@@ -1,7 +1,10 @@
 using System.Net.Http.Json;
+using Hermes.Api.Data;
+using Hermes.Api.Hubs;
 using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -133,6 +136,83 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
 
         await afterRejoin.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.DoesNotContain("Antes", texts);
+    }
+
+    // SEC-07: depois de encerrar e reabrir a sala, uma ligação que entrou na sessão antiga não recebe
+    // os eventos da nova. Quem chama o JoinRoom depois de reabrir fica no grupo da sessão nova.
+    [Fact]
+    public async Task Reabrir_LigacaoDaSessaoAntiga_NaoRecebeEventosDaNova()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code);
+
+        await using var oldHub = await ConnectAsync(student, room.Code);
+        var oldTexts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        oldHub.On<QuestionDto>("QuestionChanged", q => oldTexts.Enqueue(q.Text));
+
+        (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+        await student.JoinAsync(room.Code);
+
+        await using var newHub = await ConnectAsync(owner, room.Code);
+        var received = new TaskCompletionSource();
+        newHub.On<QuestionDto>("QuestionChanged", q => { if (q.Text == "Sessão nova") received.TrySetResult(); });
+
+        await student.CreateQuestionAsync(room.Code, "Sessão nova");
+
+        await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await oldHub.InvokeAsync("LeaveRoom", room.Code); // um evento para a ligação antiga chegaria antes desta resposta
+        Assert.Empty(oldTexts);
+    }
+
+    // O LeaveRoom tira a ligação do grupo da sessão: deixa de receber os eventos da sala.
+    [Fact]
+    public async Task LeaveRoom_DeixaDeReceberEventos()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code);
+
+        await using var hub = await ConnectAsync(owner, room.Code);
+        var texts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        hub.On<QuestionDto>("QuestionChanged", q => texts.Enqueue(q.Text));
+
+        await hub.InvokeAsync("LeaveRoom", room.Code);
+        await student.CreateQuestionAsync(room.Code, "Depois de sair");
+
+        await hub.InvokeAsync("LeaveRoom", room.Code); // um evento para esta ligação chegaria antes desta resposta
+        Assert.Empty(texts);
+    }
+
+    [Fact]
+    public async Task JoinRoom_MesmaLigacaoAposReabrir_RecebeApenasEventosDaNovaSessao()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await using var hub = await ConnectAsync(owner, room.Code);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HermesDbContext>();
+        var notifier = scope.ServiceProvider.GetRequiredService<IRoomNotifier>();
+        int ActiveSessionId() => db.Sessions
+            .Where(s => s.Room.Code == room.Code && s.EndedAt == null)
+            .Select(s => s.Id).Single();
+
+        var previous = ActiveSessionId();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+        await hub.InvokeAsync("JoinRoom", room.Code);
+
+        var received = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        hub.On<RemovedPayload>("QuestionRemoved", e => received.Enqueue(e.Id));
+        // Simula um evento atrasado da sessão anterior antes do evento da nova sessão.
+        await notifier.QuestionRemovedAsync(previous, 1);
+        await notifier.QuestionRemovedAsync(ActiveSessionId(), 2);
+        await hub.InvokeAsync("LeaveRoom", room.Code);
+
+        Assert.Equal(2, Assert.Single(received));
     }
 
     private sealed record RemovedPayload(int Id);

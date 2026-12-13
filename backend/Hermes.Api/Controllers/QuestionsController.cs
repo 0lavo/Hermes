@@ -71,7 +71,7 @@ public class QuestionsController : ControllerBase
             question.CreatedAt,
             question.AnsweredAt);
 
-        await _notifier.QuestionChangedAsync(code.Trim(), dto);
+        await _notifier.QuestionChangedAsync(participant.SessionId, dto);
 
         return StatusCode(StatusCodes.Status201Created, dto);
     }
@@ -228,7 +228,7 @@ public class QuestionsController : ControllerBase
         await _db.SaveChangesAsync();
 
         var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
-        await _notifier.QuestionChangedAsync(roomCode, new QuestionDto(
+        await _notifier.QuestionChangedAsync(question.SessionId, new QuestionDto(
             question.Id,
             question.Text,
             StatusText(question.Status),

@@ -91,7 +91,7 @@ public class VotesController : ControllerBase
         var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
         if (!alreadyVoted)
         {
-            await _notifier.QuestionChangedAsync(question!.Session.Room.Code, ToDto(question, votes));
+            await _notifier.QuestionChangedAsync(question!.SessionId, ToDto(question, votes));
         }
 
         return Ok(new VoteResponse(id, votes));
@@ -176,14 +176,13 @@ public class VotesController : ControllerBase
         // Os eventos só saem depois do commit: ninguém é avisado de um estado que a BD não gravou.
         if (vote is not null)
         {
-            var roomCode = question.Session.Room.Code;
             if (removed)
             {
-                await _notifier.QuestionRemovedAsync(roomCode, id);
+                await _notifier.QuestionRemovedAsync(question.SessionId, id);
             }
             else
             {
-                await _notifier.QuestionChangedAsync(roomCode, ToDto(question, votes));
+                await _notifier.QuestionChangedAsync(question.SessionId, ToDto(question, votes));
             }
         }
 

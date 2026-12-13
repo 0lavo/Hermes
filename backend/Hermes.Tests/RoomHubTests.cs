@@ -52,6 +52,18 @@ public class RoomHubTests : IClassFixture<HermesApiFactory>
     }
 
     [Fact]
+    public async Task JoinRoom_DonoSemSessaoAtiva_DaHubException()
+    {
+        var (owner, ownerToken) = await NewUserAsync();
+        var room = (await (await owner.PostAsync("/api/sessions", null)).Content.ReadFromJsonAsync<RoomDto>())!;
+
+        await using var hub = await ConnectAsync(ownerToken);
+
+        var error = await Assert.ThrowsAsync<HubException>(() => hub.InvokeAsync("JoinRoom", room.Code));
+        Assert.Contains("sessão ativa", error.Message);
+    }
+
+    [Fact]
     public async Task Ligar_SemToken_ERecusado()
     {
         await using var hub = BuildConnection("/hubs/rooms");
