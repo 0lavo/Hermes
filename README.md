@@ -219,7 +219,15 @@ docker exec hermes-db /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQ
   -Q "ALTER DATABASE [HermesTests_00000000000000000000000000000000] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [HermesTests_00000000000000000000000000000000]"
 ```
 
-Em CI (T10) basta definir `HERMES_TESTS_SQLSERVER` a apontar para o serviço de SQL Server e correr `dotnet test` sem filtro: a suíte completa (em memória + SQL Server) corre em conjunto e estes testes deixam de aparecer como `skipped`.
+## Integração contínua (CI)
+
+O [workflow CI](.github/workflows/ci.yml) corre em cada pull request para `main` e em cada push na `main`. Executa três tarefas em paralelo no Ubuntu:
+
+- **Frontend** — verifica o código com Oxlint e ESLint, valida os tipos, executa o Vitest e gera o build de produção.
+- **Backend** — compila a solução em Release e executa os testes que dispensam o SQL Server.
+- **SQL Server** — inicia o SQL Server 2022 em Docker com uma palavra-passe temporária, executa os testes de integração e verifica no relatório TRX se algum ficou por executar. No fim, remove o contentor.
+
+No GitHub, abre **Actions → CI** e seleciona uma execução para consultar os resultados e os registos de cada tarefa. Para iniciar uma execução manual, escolhe **Run workflow**. Nos pull requests, os resultados também aparecem no separador **Checks**.
 
 ## Salas (API)
 
