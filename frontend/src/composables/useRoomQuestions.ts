@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import axios from 'axios'
 import { compareQuestions, QUESTION_MAX_LENGTH } from '@/questions/questionRules'
+import { getRateLimitInfo } from '@/services/api'
 
 import {
   getQuestions,
@@ -84,8 +85,11 @@ export function useRoomQuestions(code: string) {
         const error = pending.status === 'rejected' ? pending.reason
           : answered.status === 'rejected' ? answered.reason : null
 
-        loadStatus.value = axios.isAxiosError(error) ? error.response?.status ?? null : null
-        loadError.value = 'Could not load questions.'
+        const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
+        const rateLimit = getRateLimitInfo(error)
+
+        loadStatus.value = status
+        loadError.value = rateLimit?.userMessage ?? 'Could not load questions.'
         return
       }
     } finally {
@@ -114,8 +118,14 @@ export function useRoomQuestions(code: string) {
   async function handleActionFailure(error: unknown, message: string | ((status: number | null) => string)) {
     if (disposed) return
     const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
+    const rateLimit = getRateLimitInfo(error)
+
     actionStatus.value = status
-    actionError.value = typeof message === 'string' ? message : message(status)
+    actionError.value = rateLimit?.userMessage
+      ? rateLimit.userMessage
+      : typeof message === 'string'
+        ? message
+        : message(status)
 
     if (deferredChange || status === 404 || status === 409) await resyncQuestions()
   }
