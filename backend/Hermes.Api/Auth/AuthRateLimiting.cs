@@ -13,6 +13,9 @@ public static class AuthRateLimiting
     public const string LoginPolicy = "auth-login";
     public const string RegisterPolicy = "auth-register";
     public const string GooglePolicy = "auth-google";
+    public const string JoinPolicy = "room-join";
+    public const string QuestionPolicy = "question-create";
+    public const string VotePolicy = "vote";
 
     public static IServiceCollection AddAuthRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
@@ -42,20 +45,23 @@ public static class AuthRateLimiting
                     new ErrorResponse("Demasiados pedidos. Tenta novamente daqui a pouco."), cancellationToken);
             };
 
-            options.AddPolicy(LoginPolicy, context => Partition(context, LoginPolicy, limits => limits.Login));
-            options.AddPolicy(RegisterPolicy, context => Partition(context, RegisterPolicy, limits => limits.Register));
-            options.AddPolicy(GooglePolicy, context => Partition(context, GooglePolicy, limits => limits.Google));
+            options.AddPolicy(LoginPolicy, context => Partition(context, LoginPolicy, ClientIp(context), limits => limits.Login));
+            options.AddPolicy(RegisterPolicy, context => Partition(context, RegisterPolicy, ClientIp(context), limits => limits.Register));
+            options.AddPolicy(GooglePolicy, context => Partition(context, GooglePolicy, ClientIp(context), limits => limits.Google));
+            options.AddPolicy(JoinPolicy, context => Partition(context, JoinPolicy, UserOrIp(context), limits => limits.Join));
+            options.AddPolicy(QuestionPolicy, context => Partition(context, QuestionPolicy, UserOrIp(context), limits => limits.CreateQuestion));
+            // Votar e retirar o voto partilham o mesmo limite.
+            options.AddPolicy(VotePolicy, context => Partition(context, VotePolicy, UserOrIp(context), limits => limits.Vote));
         });
 
         return services;
     }
 
-    // Uma partição por IP do cliente e por política: esgotar o login não gasta o limite do registo.
+    // Uma partição por cliente e por política: esgotar o login não gasta o limite do registo.
     private static RateLimitPartition<string> Partition(
-        HttpContext context, string policy, Func<RateLimitOptions, AuthEndpointRateLimit> select)
+        HttpContext context, string policy, string client, Func<RateLimitOptions, AuthEndpointRateLimit> select)
     {
         var limit = select(context.RequestServices.GetRequiredService<IOptions<RateLimitOptions>>().Value);
-        var client = context.Connection.RemoteIpAddress?.ToString() ?? "desconhecido";
 
         return RateLimitPartition.GetFixedWindowLimiter($"{policy}:{client}", _ => new FixedWindowRateLimiterOptions
         {
@@ -65,6 +71,14 @@ public static class AuthRateLimiting
             AutoReplenishment = true
         });
     }
+
+    private static string ClientIp(HttpContext context) =>
+        context.Connection.RemoteIpAddress?.ToString() ?? "desconhecido";
+
+    // Salas, dúvidas e votos: por utilizador, porque a turma inteira sai pelo mesmo IP da escola (T04).
+    // O UseRateLimiter corre depois do UseAuthorization, por isso há sempre utilizador; o IP é só a alternativa.
+    private static string UserOrIp(HttpContext context) =>
+        context.User.GetUserId() is int id ? $"user:{id}" : ClientIp(context);
 }
 
 // Secção "RateLimiting" do appsettings.json; os valores abaixo são o que vale quando falta a configuração.
@@ -79,6 +93,12 @@ public sealed class RateLimitOptions
 
     // Falhas de uma conta a partir do mesmo IP antes do bloqueio temporário (FailedLoginTracker).
     public AuthEndpointRateLimit LoginFailures { get; set; } = new(10, 300);
+
+    // Por utilizador e por minuto (T04). Os códigos de 6 dígitos são fáceis de enumerar: o join é o mais apertado.
+    public AuthEndpointRateLimit Join { get; set; } = new(10, 60);
+    public AuthEndpointRateLimit CreateQuestion { get; set; } = new(5, 60);
+    public AuthEndpointRateLimit Vote { get; set; } = new(60, 60);
+    public AuthEndpointRateLimit HubJoinRoom { get; set; } = new(30, 60);
 }
 
 public sealed class AuthEndpointRateLimit

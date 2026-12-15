@@ -5,6 +5,7 @@ using Hermes.Api.Hubs;
 using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hermes.Api.Controllers;
@@ -28,12 +29,14 @@ public class QuestionsController : ControllerBase
     // Um aluno que entrou na sessão ativa submete uma dúvida. O autor conta como o 1.º voto (RF14)
     // e o anonimato fica copiado para a dúvida nesse momento.
     [HttpPost("api/sessions/{code}/questions")]
+    [EnableRateLimiting(AuthRateLimiting.QuestionPolicy)]
     [ProducesResponseType(typeof(QuestionDto), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Create(string code, CreateQuestionRequest request)
     {
         var userId = User.GetUserId();
