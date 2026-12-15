@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Hermes.Api.Questions;
 
 namespace Hermes.Api.Rooms;
 
@@ -17,9 +18,9 @@ public class JoinRequest
     public bool? Anonymous { get; set; }
 }
 
-// Estado da sala como o contrato da API o mostra: "created", "active" ou "ended".
-// CreatedAt é a data de criação da sala, usada no ecrã "As minhas salas".
-public record RoomDto(string Code, string Name, string Status, DateTime CreatedAt);
+// Estado da sala como o contrato da API o mostra: "created", "active", "ended" ou "archived" (T48).
+// CreatedAt é a data de criação da sala, usada no ecrã "As minhas salas"; ArchivedAt é null fora do arquivo.
+public record RoomDto(string Code, string Name, string Status, DateTime CreatedAt, DateTime? ArchivedAt);
 
 public record JoinResponse(bool Anonymous);
 
@@ -27,3 +28,12 @@ public record JoinResponse(bool Anonymous);
 // a sala e para a ressincronizar depois de uma reconexão. Anonymous é a escolha atual do aluno;
 // para o dono vem null, porque ele nunca é participante.
 public record RoomDetailsDto(string Code, string Name, string Status, string OwnerName, bool? Anonymous);
+
+// Item de GET /api/sessions/{code}/history (T48): uma sessão encerrada, só com datas e contagens.
+// Questions não conta as removidas (ficaram sem votos); AnsweredQuestions conta as respondidas.
+public record SessionSummaryDto(
+    int Id, DateTime StartedAt, DateTime EndedAt, int Participants, int Questions, int AnsweredQuestions);
+
+// GET /api/sessions/{code}/history/{sessionId} (T48): as dúvidas de uma sessão encerrada, no mesmo
+// formato do QuestionDto (author a null nas anónimas). As removidas não entram.
+public record SessionHistoryDto(int Id, DateTime StartedAt, DateTime EndedAt, List<QuestionDto> Questions);
