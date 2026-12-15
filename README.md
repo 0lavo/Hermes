@@ -134,6 +134,8 @@ Regras:
 - Se houver conflito no `HermesDbContextModelSnapshot.cs`: remover a própria migração com `dotnet ef migrations remove --project Hermes.Api`, fazer `git pull` e criá-la novamente.
 - Fazer commit da migração juntamente com o código que a necessita.
 
+Migração mais recente: `ArquivoDeSalas` (T48), que acrescenta `Rooms.ArchivedAt` (`datetime2 NULL`; `null` = sala não arquivada). Não mexe em dados existentes: quem já tem a base de dados local só precisa de correr `dotnet ef database update --project Hermes.Api`.
+
 ## Autenticação (API)
 
 Não há perfil Professor/Aluno: qualquer utilizador autenticado pode criar salas.
@@ -257,11 +259,18 @@ Qualquer utilizador autenticado pode criar salas e fica dono delas: na sua sala 
 | POST | `/api/sessions/{code}/start` | Inicia uma sessão nova (só o dono). Uma sala encerrada pode ser reaberta; se já houver uma sessão ativa, dá 409 | 200, 401, 403, 404, 409 |
 | POST | `/api/sessions/{code}/end` | Encerra a sessão ativa (só o dono). A sala pode ser reaberta com o `start` | 200, 401, 403, 404, 409 |
 | POST | `/api/sessions/{code}/join` | Entra na sessão ativa. Corpo obrigatório `{ "anonymous": true \| false }` | 200, 400, 401, 403, 404, 409 |
+| POST | `/api/sessions/{code}/archive` | Arquiva a sala (só o dono e só sem sessão ativa). Guarda todas as sessões, dúvidas e votos. Repetir dá 200 | 200, 401, 403, 404, 409 |
+| POST | `/api/sessions/{code}/restore` | Restaura a sala sem criar sessão: volta a `created` ou `ended`. Repetir dá 200 | 200, 401, 403, 404, 409 |
+| DELETE | `/api/sessions/{code}` | Elimina de vez uma sala **arquivada** (só o dono), com as sessões, os participantes, as dúvidas e os votos. As contas não são tocadas | 204, 401, 403, 404, 409 |
+| GET | `/api/sessions/{code}/history` | Sessões encerradas (só o dono): `[{ id, startedAt, endedAt, participants, questions, answeredQuestions }]` | 200, 401, 403, 404 |
+| GET | `/api/sessions/{code}/history/{sessionId}` | Uma sessão encerrada (só o dono): `{ id, startedAt, endedAt, questions: [dúvida] }` | 200, 401, 403, 404 |
 
 - **Código da sala:** 6 dígitos (100000 a 999999). No frontend, usar `inputmode="numeric"` e `maxlength="6"` no campo do código.
-- **Estados:** `created` (ainda não foi iniciada) → `active` → `ended`, e uma sala `ended` volta a `active` com o `start`. Cada reabertura é uma sessão nova: os participantes e as dúvidas da sessão anterior não passam para a nova. O estado é calculado a partir das sessões. `POST /api/sessions`, `GET`, `start` e `end` devolvem `{ code, name, status, createdAt }`, com o `createdAt` em UTC (ISO 8601, com `Z`).
+- **Estados:** `created` (ainda não foi iniciada) → `active` → `ended`, e uma sala `ended` volta a `active` com o `start`. Cada reabertura é uma sessão nova: os participantes e as dúvidas da sessão anterior não passam para a nova. O estado é calculado a partir das sessões. Uma sala arquivada tem o estado `archived`, que prevalece sobre os outros. `POST /api/sessions`, `GET`, `start`, `end`, `archive` e `restore` devolvem `{ code, name, status, createdAt, archivedAt }`, com as datas em UTC (ISO 8601, com `Z`); o `archivedAt` é `null` fora do arquivo.
 - **Entrar (`join`):** o dono não pode entrar como participante (403) e sem sessão ativa a resposta é 409. A escolha de anonimato é obrigatória sempre que o aluno entra e pode mudar durante a sessão: chamar o `join` outra vez grava a escolha nova e devolve-a em `{ anonymous }`. Cada dúvida guarda a escolha que estava ativa quando foi criada, por isso mudar de opção não altera as dúvidas antigas.
 - **Detalhes (`GET /api/sessions/{code}`):** para a vista do aluno e o dashboard. O `anonymous` é a escolha atual do aluno e vem a `null` para o dono. Depois do `end`, o aluno continua a ver a sala, com `status: "ended"`. Se a sala foi reaberta, quem estava na sessão anterior leva 403 até voltar a fazer o `join`.
+- **Arquivo e eliminação (T48):** arquivar não é encerrar: a sala sai de "As minhas salas" (o `GET /api/sessions` continua a devolvê-la, com `status: "archived"`, para o ecrã "Archives"), e o `start` e o `join` dão 409 até ser restaurada. Só se elimina uma sala arquivada; a eliminação é atómica (ou desaparece tudo, ou nada) e não toca nas contas nem nas outras salas. **Retenção:** uma sala arquivada fica guardada até o dono a eliminar; depois de eliminada não fica nada, e o código fica livre para uma sala nova, que não herda nenhum histórico. Pedidos ao mesmo tempo sobre a mesma sala (`start`, `archive`, `restore`, `DELETE`) correm numa transação Serializable: quem perde leva 409 e nunca fica uma sala arquivada com uma sessão ativa.
+- **Histórico (T48, US21):** só o dono, com a sala normal ou arquivada. Lista só as sessões encerradas (a ativa vê-se no dashboard), das mais recentes para as mais antigas. Cada sessão mostra as dúvidas com o formato do hub (`{ id, text, status, votes, author, createdAt, answeredAt }`), ordenadas por votos, sem as que ficaram sem votos (`removed`). O `author` é `null` nas dúvidas anónimas e não há emails nem ids de utilizador. Um `sessionId` de outra sala, ou de uma sessão ainda ativa, dá 404.
 - **Erros:** 403, 404 e 409 trazem `{ "message": "..." }`; 400 traz os erros de validação.
 
 ## Tempo real (SignalR)
