@@ -65,6 +65,10 @@ public class HermesApiFactory : WebApplicationFactory<Program>
         limits.Register = new AuthEndpointRateLimit(1000, 60);
         limits.Google = new AuthEndpointRateLimit(1000, 60);
         limits.LoginFailures = new AuthEndpointRateLimit(1000, 300);
+        limits.Join = new AuthEndpointRateLimit(1000, 60);
+        limits.CreateQuestion = new AuthEndpointRateLimit(1000, 60);
+        limits.Vote = new AuthEndpointRateLimit(1000, 60);
+        limits.HubJoinRoom = new AuthEndpointRateLimit(1000, 60);
     }
 
     // Cria utilizadores com password diretamente na base de dados: os testes de turma não

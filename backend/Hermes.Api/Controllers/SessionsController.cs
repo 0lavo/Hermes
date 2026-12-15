@@ -7,6 +7,7 @@ using Hermes.Api.Rooms;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hermes.Api.Controllers;
@@ -217,12 +218,15 @@ public class SessionsController : ControllerBase
     // A escolha é obrigatória sempre que entra e pode mudar durante a sessão: se já é participante,
     // grava a escolha nova. As dúvidas guardam a escolha do momento em que foram criadas (Question.IsAnonymous).
     [HttpPost("{code}/join")]
+    // Os códigos de 6 dígitos são fáceis de enumerar: o limite trava quem anda a adivinhar salas.
+    [EnableRateLimiting(AuthRateLimiting.JoinPolicy)]
     [ProducesResponseType(typeof(JoinResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Join(string code, JoinRequest request)
     {
         var userId = User.GetUserId();
