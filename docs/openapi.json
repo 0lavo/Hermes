@@ -1131,6 +1131,69 @@
         ]
       }
     },
+    "/api/sessions/joined": {
+      "get": {
+        "tags": [
+          "Sessions"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JoinedRoomDto"
+                  }
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JoinedRoomDto"
+                  }
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JoinedRoomDto"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": [ ]
+          }
+        ]
+      }
+    },
     "/api/sessions/{code}": {
       "get": {
         "tags": [
@@ -2543,6 +2606,38 @@
           }
         }
       },
+      "JoinedRoomDto": {
+        "required": [
+          "code",
+          "name",
+          "status",
+          "ownerName",
+          "anonymous",
+          "lastJoinedAt"
+        ],
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "ownerName": {
+            "type": "string"
+          },
+          "anonymous": {
+            "type": "boolean"
+          },
+          "lastJoinedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "JoinRequest": {
         "required": [
           "anonymous"
@@ -2812,7 +2907,8 @@
           "name",
           "status",
           "createdAt",
-          "archivedAt"
+          "archivedAt",
+          "lastActivityAt"
         ],
         "type": "object",
         "properties": {
@@ -2834,6 +2930,10 @@
               "null",
               "string"
             ],
+            "format": "date-time"
+          },
+          "lastActivityAt": {
+            "type": "string",
             "format": "date-time"
           }
         }
