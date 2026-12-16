@@ -19,8 +19,17 @@ public class JoinRequest
 }
 
 // Estado da sala como o contrato da API o mostra: "created", "active", "ended" ou "archived" (T48).
-// CreatedAt é a data de criação da sala, usada no ecrã "As minhas salas"; ArchivedAt é null fora do arquivo.
-public record RoomDto(string Code, string Name, string Status, DateTime CreatedAt, DateTime? ArchivedAt);
+// CreatedAt é a data de criação da sala; ArchivedAt é null fora do arquivo.
+// LastActivityAt (T14) é o início ou fim de sessão mais recente (sem sessões, a criação): o frontend
+// ordena "As minhas salas" por ele, em vez de guardar a atividade em memória.
+public record RoomDto(
+    string Code, string Name, string Status, DateTime CreatedAt, DateTime? ArchivedAt, DateTime LastActivityAt);
+
+// Item de GET /api/sessions/joined (T14): uma sala onde o utilizador entrou como aluno.
+// Status é "active" ou "ended" (uma sala onde alguém entrou já teve sessões). Anonymous é a escolha
+// da última sessão em que entrou; LastJoinedAt é quando entrou nessa sessão.
+public record JoinedRoomDto(
+    string Code, string Name, string Status, string OwnerName, bool Anonymous, DateTime LastJoinedAt);
 
 public record JoinResponse(bool Anonymous);
 

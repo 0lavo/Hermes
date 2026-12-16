@@ -54,7 +54,7 @@ public class SessionsController : ControllerBase
         _db.Rooms.Add(room);
         await _db.SaveChangesAsync();
 
-        return StatusCode(StatusCodes.Status201Created, new RoomDto(room.Code, room.Name, "created", room.CreatedAt, null));
+        return StatusCode(StatusCodes.Status201Created, new RoomDto(room.Code, room.Name, "created", room.CreatedAt, null, room.CreatedAt));
     }
 
     // As salas de que o utilizador é dono, das mais recentes para as mais antigas ("As minhas salas").
@@ -83,8 +83,47 @@ public class SessionsController : ControllerBase
                     : r.Sessions.Any(s => s.EndedAt == null) ? "active"
                     : "ended",
                 r.CreatedAt,
-                r.ArchivedAt))
+                r.ArchivedAt,
+                r.Sessions.Max(s => (DateTime?)(s.EndedAt ?? s.StartedAt)) ?? r.CreatedAt))
             .ToListAsync();
+
+        return Ok(rooms);
+    }
+
+    // Salas onde o utilizador entrou como aluno (T14), da entrada mais recente para a mais antiga.
+    // As arquivadas não aparecem (o aluno já não pode fazer nada nelas); as eliminadas já não existem.
+    [HttpGet("joined")]
+    [ProducesResponseType(typeof(List<JoinedRoomDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> Joined()
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        // Uma linha por sessão em que entrou; agrupa-se por sala em memória (são poucas por aluno).
+        var rows = await _db.Participants
+            .Where(p => p.UserId == userId.Value && p.Session.Room.ArchivedAt == null)
+            .Select(p => new
+            {
+                p.Session.Room.Code,
+                p.Session.Room.Name,
+                OwnerName = p.Session.Room.Owner.Name,
+                p.IsAnonymous,
+                p.JoinedAt,
+                p.SessionId,
+                Active = p.Session.Room.Sessions.Any(s => s.EndedAt == null)
+            })
+            .ToListAsync();
+
+        var rooms = rows
+            .GroupBy(r => r.Code)
+            .Select(g => g.MaxBy(r => (r.JoinedAt, r.SessionId))!)
+            .OrderByDescending(r => r.JoinedAt)
+            .Select(r => new JoinedRoomDto(r.Code, r.Name, r.Active ? "active" : "ended", r.OwnerName, r.IsAnonymous, r.JoinedAt))
+            .ToList();
 
         return Ok(rooms);
     }
@@ -175,7 +214,7 @@ public class SessionsController : ControllerBase
             return Conflict(new ErrorResponse("Esta sala já tem uma sessão ativa."));
         }
 
-        return Ok(new RoomDto(room.Code, room.Name, "active", room.CreatedAt, room.ArchivedAt));
+        return Ok(new RoomDto(room.Code, room.Name, "active", room.CreatedAt, room.ArchivedAt, await LastActivityAsync(room)));
     });
 
     // Arquiva a sala (T48): sai de "As minhas salas", mas guarda as sessões, dúvidas, votos e participantes.
@@ -199,7 +238,7 @@ public class SessionsController : ControllerBase
             await _db.SaveChangesAsync();
         }
 
-        return Ok(new RoomDto(room.Code, room.Name, "archived", room.CreatedAt, room.ArchivedAt));
+        return Ok(new RoomDto(room.Code, room.Name, "archived", room.CreatedAt, room.ArchivedAt, await LastActivityAsync(room)));
     });
 
     // Restaura uma sala arquivada (T48), sem criar nem reativar sessão: volta a "created" ou "ended".
@@ -221,7 +260,7 @@ public class SessionsController : ControllerBase
         var hasSessions = await _db.Sessions.AnyAsync(s => s.RoomId == room.Id);
         var active = await _db.Sessions.AnyAsync(s => s.RoomId == room.Id && s.EndedAt == null);
         var status = active ? "active" : hasSessions ? "ended" : "created";
-        return Ok(new RoomDto(room.Code, room.Name, status, room.CreatedAt, null));
+        return Ok(new RoomDto(room.Code, room.Name, status, room.CreatedAt, null, await LastActivityAsync(room)));
     });
 
     // Elimina a sala de vez (T48), e só se estiver arquivada. Apaga as sessões, os participantes, as dúvidas
@@ -369,7 +408,7 @@ public class SessionsController : ControllerBase
         // Avisa todos os que estão na sala: os alunos saem do ecrã da sessão.
         await _notifier.SessionEndedAsync(session.Id, room.Code);
 
-        return Ok(new RoomDto(room.Code, room.Name, "ended", room.CreatedAt, room.ArchivedAt));
+        return Ok(new RoomDto(room.Code, room.Name, "ended", room.CreatedAt, room.ArchivedAt, await LastActivityAsync(room)));
     }
 
     // Um aluno entra na sessão ativa e escolhe se fica anónimo (US09, RF06).
@@ -490,6 +529,11 @@ public class SessionsController : ControllerBase
         }
         return false;
     }
+
+    // Última atividade da sala (T14): o início ou fim de sessão mais recente; sem sessões, a criação.
+    private async Task<DateTime> LastActivityAsync(Room room) =>
+        await _db.Sessions.Where(s => s.RoomId == room.Id)
+            .MaxAsync(s => (DateTime?)(s.EndedAt ?? s.StartedAt)) ?? room.CreatedAt;
 
     // Mapeamento do docs/permissoes.md: RoomNotFound → 404, NotOwner → 403.
     private IActionResult OwnerAccessError(AccessResult result) => result == AccessResult.RoomNotFound
