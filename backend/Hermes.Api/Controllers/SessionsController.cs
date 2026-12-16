@@ -1,13 +1,16 @@
+using System.Data;
 using System.Security.Cryptography;
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Entities;
 using Hermes.Api.Hubs;
+using Hermes.Api.Questions;
 using Hermes.Api.Rooms;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hermes.Api.Controllers;
@@ -51,7 +54,7 @@ public class SessionsController : ControllerBase
         _db.Rooms.Add(room);
         await _db.SaveChangesAsync();
 
-        return StatusCode(StatusCodes.Status201Created, new RoomDto(room.Code, room.Name, "created", room.CreatedAt));
+        return StatusCode(StatusCodes.Status201Created, new RoomDto(room.Code, room.Name, "created", room.CreatedAt, null));
     }
 
     // As salas de que o utilizador é dono, das mais recentes para as mais antigas ("As minhas salas").
@@ -67,17 +70,20 @@ public class SessionsController : ControllerBase
             return Unauthorized();
         }
 
-        // O estado é calculado a partir das sessões, não tem coluna na BD.
+        // O estado é calculado a partir das sessões, não tem coluna na BD. O arquivo prevalece (T48).
+        // Devolve também as arquivadas: o frontend separa-as em "Archives".
         var rooms = await _db.Rooms
             .Where(r => r.OwnerId == userId.Value)
             .OrderByDescending(r => r.CreatedAt)
             .Select(r => new RoomDto(
                 r.Code,
                 r.Name,
-                !r.Sessions.Any() ? "created"
+                r.ArchivedAt != null ? "archived"
+                    : !r.Sessions.Any() ? "created"
                     : r.Sessions.Any(s => s.EndedAt == null) ? "active"
                     : "ended",
-                r.CreatedAt))
+                r.CreatedAt,
+                r.ArchivedAt))
             .ToListAsync();
 
         return Ok(rooms);
@@ -114,7 +120,8 @@ public class SessionsController : ControllerBase
             .Where(s => s.RoomId == room.Id)
             .OrderByDescending(s => s.Id)
             .FirstOrDefaultAsync();
-        var status = latest is null ? "created"
+        var status = room.ArchivedAt != null ? "archived"
+            : latest is null ? "created"
             : latest.EndedAt == null ? "active"
             : "ended";
 
@@ -136,13 +143,128 @@ public class SessionsController : ControllerBase
 
     // Inicia uma sessão nova na sala (só o dono). Uma sala encerrada pode ser reaberta (RF30):
     // cada start cria uma Session nova, por isso os participantes e as dúvidas não passam de uma para a outra.
+    // Uma sala arquivada tem de ser restaurada antes (T48).
     [HttpPost("{code}/start")]
     [ProducesResponseType(typeof(RoomDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
-    public async Task<IActionResult> Start(string code)
+    public Task<IActionResult> Start(string code) => OwnerTransactionAsync(code, async room =>
+    {
+        if (room.ArchivedAt is not null)
+        {
+            return Conflict(new ErrorResponse("Esta sala está arquivada. Restaura-a antes de iniciar uma sessão."));
+        }
+
+        if (await _db.Sessions.AnyAsync(s => s.RoomId == room.Id && s.EndedAt == null))
+        {
+            return Conflict(new ErrorResponse("Esta sala já tem uma sessão ativa."));
+        }
+
+        _db.Sessions.Add(new Session { RoomId = room.Id });
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (!IsConcurrentChange(ex))
+        {
+            // Dois starts ao mesmo tempo: o índice único filtrado (1 sessão ativa por sala) trava o segundo.
+            // Só acontece no SQL Server; a BD em memória dos testes não tem esse índice.
+            // O deadlock (1205) sobe para o OwnerTransactionAsync: a transação já foi desfeita.
+            return Conflict(new ErrorResponse("Esta sala já tem uma sessão ativa."));
+        }
+
+        return Ok(new RoomDto(room.Code, room.Name, "active", room.CreatedAt, room.ArchivedAt));
+    });
+
+    // Arquiva a sala (T48): sai de "As minhas salas", mas guarda as sessões, dúvidas, votos e participantes.
+    // Só sem sessão ativa. Arquivar outra vez devolve 200 e mantém a data original.
+    [HttpPost("{code}/archive")]
+    [ProducesResponseType(typeof(RoomDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Archive(string code) => OwnerTransactionAsync(code, async room =>
+    {
+        if (room.ArchivedAt is null)
+        {
+            if (await _db.Sessions.AnyAsync(s => s.RoomId == room.Id && s.EndedAt == null))
+            {
+                return Conflict(new ErrorResponse("Encerra a sessão ativa antes de arquivar a sala."));
+            }
+
+            room.ArchivedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+        }
+
+        return Ok(new RoomDto(room.Code, room.Name, "archived", room.CreatedAt, room.ArchivedAt));
+    });
+
+    // Restaura uma sala arquivada (T48), sem criar nem reativar sessão: volta a "created" ou "ended".
+    // Restaurar uma sala que não está arquivada devolve 200 sem mudar nada.
+    [HttpPost("{code}/restore")]
+    [ProducesResponseType(typeof(RoomDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Restore(string code) => OwnerTransactionAsync(code, async room =>
+    {
+        if (room.ArchivedAt is not null)
+        {
+            room.ArchivedAt = null;
+            await _db.SaveChangesAsync();
+        }
+
+        var hasSessions = await _db.Sessions.AnyAsync(s => s.RoomId == room.Id);
+        var active = await _db.Sessions.AnyAsync(s => s.RoomId == room.Id && s.EndedAt == null);
+        var status = active ? "active" : hasSessions ? "ended" : "created";
+        return Ok(new RoomDto(room.Code, room.Name, status, room.CreatedAt, null));
+    });
+
+    // Elimina a sala de vez (T48), e só se estiver arquivada. Apaga as sessões, os participantes, as dúvidas
+    // e os votos dela num único SaveChanges: ou desaparece tudo, ou nada. As contas dos utilizadores ficam.
+    // O código fica livre para uma sala nova, que não herda nada: quem tinha o código antigo tem de fazer join.
+    [HttpDelete("{code}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Delete(string code) => OwnerTransactionAsync(code, async room =>
+    {
+        if (room.ArchivedAt is null)
+        {
+            return Conflict(new ErrorResponse("Só se pode eliminar uma sala arquivada. Arquiva-a primeiro."));
+        }
+
+        // Cada linha é marcada para apagar explicitamente: a dúvida e o voto apontam para o participante com
+        // Restrict, e a cascata (do EF ou da BD) apagaria o participante antes deles. Com tudo marcado,
+        // o EF ordena os DELETE sozinho (votos → dúvidas → participantes → sessões → sala).
+        var sessions = await _db.Sessions.Where(s => s.RoomId == room.Id)
+            .Include(s => s.Participants)
+            .Include(s => s.Questions).ThenInclude(q => q.Votes)
+            .ToListAsync();
+        var questions = sessions.SelectMany(s => s.Questions).ToList();
+        _db.Votes.RemoveRange(questions.SelectMany(q => q.Votes));
+        _db.Questions.RemoveRange(questions);
+        _db.Participants.RemoveRange(sessions.SelectMany(s => s.Participants));
+        _db.Sessions.RemoveRange(sessions);
+        _db.Rooms.Remove(room);
+        await _db.SaveChangesAsync();
+        return NoContent();
+    });
+
+    // Histórico da sala (T48, US21): as sessões encerradas, das mais recentes para as mais antigas.
+    // Funciona com a sala normal ou arquivada. A sessão ativa não entra: essa vê-se no dashboard.
+    [HttpGet("{code}/history")]
+    [ProducesResponseType(typeof(List<SessionSummaryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> History(string code)
     {
         var userId = User.GetUserId();
         if (userId is null)
@@ -155,26 +277,62 @@ public class SessionsController : ControllerBase
         {
             return OwnerAccessError(access.Result);
         }
-        var room = access.Room;
 
-        if (await _db.Sessions.AnyAsync(s => s.RoomId == room.Id && s.EndedAt == null))
+        var sessions = await _db.Sessions
+            .Where(s => s.RoomId == access.Room.Id && s.EndedAt != null)
+            .OrderByDescending(s => s.StartedAt)
+            .Select(s => new SessionSummaryDto(
+                s.Id,
+                s.StartedAt,
+                s.EndedAt!.Value,
+                s.Participants.Count,
+                s.Questions.Count(q => q.Status != QuestionStatus.Removed),
+                s.Questions.Count(q => q.Status == QuestionStatus.Answered)))
+            .ToListAsync();
+
+        return Ok(sessions);
+    }
+
+    // Uma sessão encerrada da sala (T48): as dúvidas com votos, estado de resposta e datas.
+    // O nome do autor só sai da base de dados quando a dúvida não é anónima. Não há emails nem ids de utilizador.
+    [HttpGet("{code}/history/{sessionId:int}")]
+    [ProducesResponseType(typeof(SessionHistoryDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SessionHistory(string code, int sessionId)
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
         {
-            return Conflict(new ErrorResponse("Esta sala já tem uma sessão ativa."));
+            return Unauthorized();
         }
 
-        _db.Sessions.Add(new Session { RoomId = room.Id });
-        try
+        var access = await _access.CheckOwnerAsync(code, userId.Value);
+        if (access.Room is null)
         {
-            await _db.SaveChangesAsync();
-        }
-        catch (DbUpdateException)
-        {
-            // Dois starts ao mesmo tempo: o índice único filtrado (1 sessão ativa por sala) trava o segundo.
-            // Só acontece no SQL Server; a BD em memória dos testes não tem esse índice.
-            return Conflict(new ErrorResponse("Esta sala já tem uma sessão ativa."));
+            return OwnerAccessError(access.Result);
         }
 
-        return Ok(new RoomDto(room.Code, room.Name, "active", room.CreatedAt));
+        // Tem de ser uma sessão desta sala e já encerrada: um id de outra sala dá 404, como se não existisse.
+        var history = await _db.Sessions
+            .Where(s => s.Id == sessionId && s.RoomId == access.Room.Id && s.EndedAt != null)
+            .Select(s => new SessionHistoryDto(s.Id, s.StartedAt, s.EndedAt!.Value, s.Questions
+                .Where(q => q.Status != QuestionStatus.Removed)
+                .OrderByDescending(q => q.Votes.Count)
+                .ThenBy(q => q.CreatedAt)
+                .Select(q => new QuestionDto(
+                    q.Id,
+                    q.Text,
+                    q.Status == QuestionStatus.Answered ? "answered" : "pending",
+                    q.Votes.Count,
+                    q.IsAnonymous ? null : q.Author.User.Name,
+                    q.CreatedAt,
+                    q.AnsweredAt))
+                .ToList()))
+            .FirstOrDefaultAsync();
+
+        return history is null ? NotFound(new ErrorResponse("Sessão não encontrada.")) : Ok(history);
     }
 
     // Encerra a sessão ativa (só o dono). A partir daqui não entram alunos, dúvidas nem votos.
@@ -211,7 +369,7 @@ public class SessionsController : ControllerBase
         // Avisa todos os que estão na sala: os alunos saem do ecrã da sessão.
         await _notifier.SessionEndedAsync(session.Id, room.Code);
 
-        return Ok(new RoomDto(room.Code, room.Name, "ended", room.CreatedAt));
+        return Ok(new RoomDto(room.Code, room.Name, "ended", room.CreatedAt, room.ArchivedAt));
     }
 
     // Um aluno entra na sessão ativa e escolhe se fica anónimo (US09, RF06).
@@ -227,7 +385,7 @@ public class SessionsController : ControllerBase
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
-    public async Task<IActionResult> Join(string code, JoinRequest request)
+    public Task<IActionResult> Join(string code, JoinRequest request) => RoomTransactionAsync(async () =>
     {
         var userId = User.GetUserId();
         if (userId is null)
@@ -246,6 +404,11 @@ public class SessionsController : ControllerBase
         {
             return StatusCode(StatusCodes.Status403Forbidden,
                 new ErrorResponse("O dono da sala não pode entrar como participante."));
+        }
+
+        if (room.ArchivedAt is not null)
+        {
+            return Conflict(new ErrorResponse("Esta sala está arquivada."));
         }
 
         var session = await _db.Sessions.FirstOrDefaultAsync(s => s.RoomId == room.Id && s.EndedAt == null);
@@ -271,21 +434,61 @@ public class SessionsController : ControllerBase
             IsAnonymous = request.Anonymous!.Value
         };
         _db.Participants.Add(participant);
-        try
-        {
-            await _db.SaveChangesAsync();
-        }
-        catch (DbUpdateException)
-        {
-            // Dois joins ao mesmo tempo (duplo clique): o índice único (SessionId, UserId) trava o segundo,
-            // que devolve a escolha gravada pelo primeiro.
-            existing = await _db.Participants
-                .AsNoTracking()
-                .FirstAsync(p => p.SessionId == session.Id && p.UserId == userId.Value);
-            return Ok(new JoinResponse(existing.IsAnonymous));
-        }
+        await _db.SaveChangesAsync();
 
         return Ok(new JoinResponse(participant.IsAnonymous));
+    });
+
+    // Start, archive, restore e delete mudam o estado da sala (T48). Correm numa transação Serializable, e
+    // a verificação do dono faz parte dela: dois pedidos ao mesmo tempo (ex.: start + archive) nunca deixam
+    // uma sala arquivada com uma sessão ativa. O InMemory dos testes não tem transações nem pedidos concorrentes.
+    private Task<IActionResult> OwnerTransactionAsync(string code, Func<Room, Task<IActionResult>> action) =>
+        RoomTransactionAsync(async () =>
+        {
+            var userId = User.GetUserId();
+            if (userId is null)
+            {
+                return Unauthorized();
+            }
+
+            var access = await _access.CheckOwnerAsync(code, userId.Value);
+            return access.Room is null ? OwnerAccessError(access.Result) : await action(access.Room);
+        });
+
+    private async Task<IActionResult> RoomTransactionAsync(Func<Task<IActionResult>> action)
+    {
+        try
+        {
+            await using var tx = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+                : null;
+
+            var result = await action();
+            if (tx is not null)
+            {
+                await tx.CommitAsync();
+            }
+            return result;
+        }
+        catch (Exception ex) when (IsConcurrentChange(ex))
+        {
+            return Conflict(new ErrorResponse("A sala foi alterada ao mesmo tempo por outro pedido. Atualiza e tenta outra vez."));
+        }
+    }
+
+    // 1205 = deadlock: o SQL Server desfez esta transação para deixar passar a outra.
+    // DbUpdateConcurrencyException = a sala desapareceu entre a leitura e a escrita (eliminada ao mesmo tempo).
+    // Percorre a cadeia toda: o EF embrulha o deadlock num InvalidOperationException ("transient failure").
+    private static bool IsConcurrentChange(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is DbUpdateConcurrencyException || e is SqlException { Number: 1205 })
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Mapeamento do docs/permissoes.md: RoomNotFound → 404, NotOwner → 403.
