@@ -3,6 +3,7 @@ using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Hubs;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -74,7 +75,8 @@ builder.Services
         };
     });
 builder.Services.AddAuthorization();
-builder.Services.AddSignalR();
+builder.Services.AddSingleton<JoinRoomRateLimitFilter>();
+builder.Services.AddSignalR(options => options.AddFilter<JoinRoomRateLimitFilter>());
 
 // --- Rate limiting dos endpoints de login, registo e Google (issue #28) ---
 builder.Services.AddAuthRateLimiting(builder.Configuration);
@@ -115,11 +117,12 @@ else
 
 app.UseCors("Frontend");
 
-// Antes da autenticação: um pedido rejeitado não chega a validar o JWT.
-app.UseRateLimiter();
-
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Depois da autorização: as políticas das salas, dúvidas e votos separam os pedidos pelo utilizador do JWT.
+// Um pedido sem token leva 401 antes de chegar aqui e não gasta o limite de ninguém.
+app.UseRateLimiter();
 
 app.MapControllers();
 app.MapHub<RoomHub>("/hubs/rooms");

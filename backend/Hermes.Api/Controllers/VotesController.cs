@@ -6,6 +6,7 @@ using Hermes.Api.Hubs;
 using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
@@ -30,11 +31,13 @@ public class VotesController : ControllerBase
 
     // Dá o teu voto à dúvida (RF13). Votar outra vez não faz nada: devolve a contagem atual.
     [HttpPost]
+    [EnableRateLimiting(AuthRateLimiting.VotePolicy)]
     [ProducesResponseType(typeof(VoteResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Vote(int id)
     {
         var userId = User.GetUserId();
@@ -102,11 +105,14 @@ public class VotesController : ControllerBase
     // ou nenhum (nunca uma dúvida com 0 votos ainda "pending"). Serializable para que dois alunos
     // a retirar os últimos votos não leiam ambos "ainda há votos" e deixem a dúvida na lista.
     [HttpDelete]
+    // Mesma política do voto: votar e retirar partilham o limite.
+    [EnableRateLimiting(AuthRateLimiting.VotePolicy)]
     [ProducesResponseType(typeof(UnvoteResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Unvote(int id)
     {
         var userId = User.GetUserId();

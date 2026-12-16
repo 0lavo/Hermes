@@ -50,6 +50,23 @@ public class SqlServerRoomArchiveTests : IClassFixture<SqlServerHermesApiFactory
         (await voter.PostAsync($"/api/questions/{keptQuestion.Id}/votes", null)).EnsureSuccessStatusCode();
 
         (await owner.PostAsync($"/api/sessions/{room.Code}/archive", null)).EnsureSuccessStatusCode();
+        var historyUrl = $"/api/sessions/{room.Code}/history";
+        var history = (await owner.GetFromJsonAsync<List<SessionSummaryDto>>(historyUrl))!;
+        Assert.Equal(2, history.Count);
+        for (var i = 0; i < history.Count; i++)
+        {
+            var detail = (await owner.GetFromJsonAsync<SessionHistoryDto>($"{historyUrl}/{history[i].Id}"))!;
+            var question = Assert.Single(detail.Questions);
+            Assert.Equal($"Dúvida da aula {1 - i}", question.Text);
+            Assert.Equal(2, question.Votes);
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.GetAsync(historyUrl)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.GetAsync($"{historyUrl}/{history[0].Id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.PostAsync($"/api/sessions/{room.Code}/archive", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.PostAsync($"/api/sessions/{room.Code}/restore", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.DeleteAsync($"/api/sessions/{room.Code}")).StatusCode);
+
         var response = await owner.DeleteAsync($"/api/sessions/{room.Code}");
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);

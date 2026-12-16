@@ -163,7 +163,7 @@ O Logout atual limpa a sessão no cliente, mas não revoga o JWT no servidor.
 - **Durante o bloqueio recusa todas as tentativas dessa conta nesse IP**, incluindo com a password correta — é a contrapartida de recusar sem hashing. O dono da conta pode ficar até 300 s sem entrar a partir desse IP, mas nunca fica trancado de forma permanente nem a partir de outros IPs. Fora do bloqueio, a password correta entra (`200`) e limpa as falhas anteriores.
 - **Sem enumeração de contas:** um e-mail inexistente segue exatamente a mesma sequência de respostas (401, depois 429).
 
-Os contadores vivem em memória, por processo (reiniciar a API limpa-os). Atrás de um proxy reverso, todos os clientes aparecem com o IP do proxy, a menos que se defina `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (ver "Produção").
+Os contadores vivem em memória, por processo (reiniciar a API limpa-os). As salas, as dúvidas e os votos têm limites próprios, por utilizador (ver "Salas (API)"). Atrás de um proxy reverso, todos os clientes aparecem com o IP do proxy, a menos que se defina `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (ver "Produção").
 
 Configuração (`backend/Hermes.Api`):
 
@@ -258,7 +258,7 @@ Qualquer utilizador autenticado pode criar salas e fica dono delas: na sua sala 
 | GET | `/api/sessions/{code}` | Detalhes de uma sala: `{ code, name, status, ownerName, anonymous }`. Vê o dono ou um participante da sessão mais recente, ativa ou encerrada | 200, 401, 403, 404 |
 | POST | `/api/sessions/{code}/start` | Inicia uma sessão nova (só o dono). Uma sala encerrada pode ser reaberta; se já houver uma sessão ativa, dá 409 | 200, 401, 403, 404, 409 |
 | POST | `/api/sessions/{code}/end` | Encerra a sessão ativa (só o dono). A sala pode ser reaberta com o `start` | 200, 401, 403, 404, 409 |
-| POST | `/api/sessions/{code}/join` | Entra na sessão ativa. Corpo obrigatório `{ "anonymous": true \| false }` | 200, 400, 401, 403, 404, 409 |
+| POST | `/api/sessions/{code}/join` | Entra na sessão ativa. Corpo obrigatório `{ "anonymous": true \| false }` | 200, 400, 401, 403, 404, 409, 429 |
 | POST | `/api/sessions/{code}/archive` | Arquiva a sala (só o dono e só sem sessão ativa). Guarda todas as sessões, dúvidas e votos. Repetir dá 200 | 200, 401, 403, 404, 409 |
 | POST | `/api/sessions/{code}/restore` | Restaura a sala sem criar sessão: volta a `created` ou `ended`. Repetir dá 200 | 200, 401, 403, 404, 409 |
 | DELETE | `/api/sessions/{code}` | Elimina de vez uma sala **arquivada** (só o dono), com as sessões, os participantes, as dúvidas e os votos. As contas não são tocadas | 204, 401, 403, 404, 409 |
@@ -267,11 +267,12 @@ Qualquer utilizador autenticado pode criar salas e fica dono delas: na sua sala 
 
 - **Código da sala:** 6 dígitos (100000 a 999999). No frontend, usar `inputmode="numeric"` e `maxlength="6"` no campo do código.
 - **Estados:** `created` (ainda não foi iniciada) → `active` → `ended`, e uma sala `ended` volta a `active` com o `start`. Cada reabertura é uma sessão nova: os participantes e as dúvidas da sessão anterior não passam para a nova. O estado é calculado a partir das sessões. Uma sala arquivada tem o estado `archived`, que prevalece sobre os outros. `POST /api/sessions`, `GET`, `start`, `end`, `archive` e `restore` devolvem `{ code, name, status, createdAt, archivedAt }`, com as datas em UTC (ISO 8601, com `Z`); o `archivedAt` é `null` fora do arquivo.
-- **Entrar (`join`):** o dono não pode entrar como participante (403) e sem sessão ativa a resposta é 409. A escolha de anonimato é obrigatória sempre que o aluno entra e pode mudar durante a sessão: chamar o `join` outra vez grava a escolha nova e devolve-a em `{ anonymous }`. Cada dúvida guarda a escolha que estava ativa quando foi criada, por isso mudar de opção não altera as dúvidas antigas.
+- **Entrar (`join`):** o dono não pode entrar como participante (403). Uma sala arquivada, uma sala sem sessão ativa ou um conflito de concorrência devolvem 409. A escolha de anonimato é obrigatória sempre que o aluno entra e pode mudar durante a sessão: chamar o `join` outra vez grava a escolha nova e devolve-a em `{ anonymous }`. Cada dúvida guarda a escolha que estava ativa quando foi criada, por isso mudar de opção não altera as dúvidas antigas.
 - **Detalhes (`GET /api/sessions/{code}`):** para a vista do aluno e o dashboard. O `anonymous` é a escolha atual do aluno e vem a `null` para o dono. Depois do `end`, o aluno continua a ver a sala, com `status: "ended"`. Se a sala foi reaberta, quem estava na sessão anterior leva 403 até voltar a fazer o `join`.
 - **Arquivo e eliminação (T48):** arquivar não é encerrar: a sala sai de "As minhas salas" (o `GET /api/sessions` continua a devolvê-la, com `status: "archived"`, para o ecrã "Archives"), e o `start` e o `join` dão 409 até ser restaurada. Só se elimina uma sala arquivada; a eliminação é atómica (ou desaparece tudo, ou nada) e não toca nas contas nem nas outras salas. **Retenção:** uma sala arquivada fica guardada até o dono a eliminar; depois de eliminada não fica nada, e o código fica livre para uma sala nova, que não herda nenhum histórico. Pedidos ao mesmo tempo sobre a mesma sala (`start`, `archive`, `restore`, `DELETE`) correm numa transação Serializable: quem perde leva 409 e nunca fica uma sala arquivada com uma sessão ativa.
 - **Histórico (T48, US21):** só o dono, com a sala normal ou arquivada. Lista só as sessões encerradas (a ativa vê-se no dashboard), das mais recentes para as mais antigas. Cada sessão mostra as dúvidas com o formato do hub (`{ id, text, status, votes, author, createdAt, answeredAt }`), ordenadas por votos, sem as que ficaram sem votos (`removed`). O `author` é `null` nas dúvidas anónimas e não há emails nem ids de utilizador. Um `sessionId` de outra sala, ou de uma sessão ainda ativa, dá 404.
 - **Erros:** 403, 404 e 409 trazem `{ "message": "..." }`; 400 traz os erros de validação.
+- **Limite de pedidos (T04):** contado **por utilizador** (o `sub` do JWT), e não por IP, porque a turma inteira sai pelo mesmo IP da escola. Por minuto: `join` 10 (os códigos de 6 dígitos são fáceis de adivinhar, e um código que não existe também conta), criar dúvida 5, e votar + retirar o voto 60 em conjunto. O `JoinRoom` do hub tem um limite próprio (ver "Tempo real"). Acima do limite: `429` com `{ "message": "..." }` e `Retry-After` (segundos). Os valores estão na secção `RateLimiting` do `appsettings.json` (`Join`, `CreateQuestion`, `Vote`, `HubJoinRoom`). Os pedidos sem token levam `401` e não gastam o limite.
 
 ## Tempo real (SignalR)
 
@@ -283,7 +284,7 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 
 | Método (cliente → servidor) | O que faz | Erros (`HubException`) |
 |---|---|---|
-| `JoinRoom(code)` | Entra no grupo da **sessão ativa** da sala. Só para o dono ou para um participante dessa sessão (fazer primeiro o `join` por REST). O dono também precisa de uma sessão ativa | Sala não encontrada · sem sessão ativa · não entrou na sala |
+| `JoinRoom(code)` | Entra no grupo da **sessão ativa** da sala. Só para o dono ou para um participante dessa sessão (fazer primeiro o `join` por REST). O dono também precisa de uma sessão ativa. Máximo de 30 chamadas por minuto por utilizador | Sala não encontrada · sem sessão ativa · não entrou na sala · demasiadas tentativas |
 | `LeaveRoom(code)` | Sai do grupo em que esta ligação entrou por essa sala | |
 
 | Evento (servidor → cliente) | Payload | Quando |
@@ -294,6 +295,7 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 
 - **Anonimato:** alunos e professor veem o nome dos autores visíveis. O servidor devolve `author: null` para dúvidas anónimas em todos os clientes. A escolha fica registada no momento da submissão.
 - **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}` (se vier `ended`, a sala encerrou durante a quebra) e o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
+- **Limite do `JoinRoom` (T04):** a partir da 31.ª chamada num minuto, o `JoinRoom` dá `HubException` ("Demasiadas tentativas...") até a janela abrir de novo; a ligação não cai. A reconexão normal (um `JoinRoom` por reconexão) fica muito abaixo do limite.
 - **Grupos por sessão (SEC-07):** o grupo é a sessão e não a sala. Se a sala for encerrada e reaberta, uma ligação que entrou na sessão antiga não recebe os eventos da nova. Para os receber, o cliente tem de chamar o `JoinRoom` outra vez (e o aluno tem de fazer antes o `join` na sessão nova).
 - Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 - **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
