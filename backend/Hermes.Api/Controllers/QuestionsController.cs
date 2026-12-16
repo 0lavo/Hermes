@@ -1,3 +1,4 @@
+using System.Data;
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Entities;
@@ -28,6 +29,8 @@ public class QuestionsController : ControllerBase
 
     // Um aluno que entrou na sessão ativa submete uma dúvida. O autor conta como o 1.º voto (RF14)
     // e o anonimato fica copiado para a dúvida nesse momento.
+    // A verificação de acesso e a gravação (dúvida + voto do autor) correm na mesma transação:
+    // ou fica tudo, ou nada, e a sessão não pode encerrar a meio.
     [HttpPost("api/sessions/{code}/questions")]
     [EnableRateLimiting(AuthRateLimiting.QuestionPolicy)]
     [ProducesResponseType(typeof(QuestionDto), StatusCodes.Status201Created)]
@@ -36,7 +39,7 @@ public class QuestionsController : ControllerBase
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Create(string code, CreateQuestionRequest request)
     {
         var userId = User.GetUserId();
@@ -45,7 +48,16 @@ public class QuestionsController : ControllerBase
             return Unauthorized();
         }
 
-        var access = await _access.CheckParticipantAsync(code, userId.Value);
+        return await WithDeadlockRetryAsync(() => CreateOnceAsync(code, userId.Value, request));
+    }
+
+    private async Task<IActionResult> CreateOnceAsync(string code, int userId, CreateQuestionRequest request)
+    {
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+            : null;
+
+        var access = await _access.CheckParticipantAsync(code, userId);
         if (access.Result != AccessResult.Allowed)
         {
             return ParticipantAccessError(access.Result);
@@ -64,7 +76,7 @@ public class QuestionsController : ControllerBase
         _db.Questions.Add(question);
         await _db.SaveChangesAsync();
 
-        var authorName = await _db.Users.Where(u => u.Id == userId.Value).Select(u => u.Name).FirstAsync();
+        var authorName = await _db.Users.Where(u => u.Id == userId).Select(u => u.Name).FirstAsync();
         var dto = new QuestionDto(
             question.Id,
             question.Text,
@@ -73,6 +85,11 @@ public class QuestionsController : ControllerBase
             question.IsAnonymous ? null : authorName,
             question.CreatedAt,
             question.AnsweredAt);
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync();
+        }
 
         await _notifier.QuestionChangedAsync(participant.SessionId, dto);
 
@@ -176,6 +193,8 @@ public class QuestionsController : ControllerBase
 
     // O dono da sala marca uma dúvida como respondida (US06): sai das pendentes e passa para as
     // respondidas (US11). Marcar outra vez não faz nada: devolve 200 sem enviar outro evento.
+    // A leitura do estado, a verificação do dono e a passagem a Answered correm numa transação
+    // Serializable: não se cruza com o último voto a sair (uma respondida nunca fica com 0 votos).
     [HttpPatch("api/questions/{id:int}/status")]
     [ProducesResponseType(typeof(QuestionStatusResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -191,6 +210,15 @@ public class QuestionsController : ControllerBase
             return Unauthorized();
         }
 
+        return await WithDeadlockRetryAsync(() => UpdateStatusOnceAsync(id, userId.Value));
+    }
+
+    private async Task<IActionResult> UpdateStatusOnceAsync(int id, int userId)
+    {
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+            : null;
+
         var question = await _db.Questions
             .Include(q => q.Session).ThenInclude(s => s.Room)
             .Include(q => q.Author).ThenInclude(p => p.User)
@@ -201,7 +229,7 @@ public class QuestionsController : ControllerBase
         }
 
         var roomCode = question.Session.Room.Code;
-        var owner = await _access.CheckOwnerAsync(roomCode, userId.Value);
+        var owner = await _access.CheckOwnerAsync(roomCode, userId);
         if (owner.Result != AccessResult.Allowed)
         {
             return StatusCode(StatusCodes.Status403Forbidden,
@@ -224,13 +252,23 @@ public class QuestionsController : ControllerBase
             return Conflict(new ErrorResponse("A sessão desta dúvida já terminou."));
         }
 
-        // shortcut: sem transação; se o último voto sair no mesmo instante, a dúvida fica respondida com 0 votos.
-        // Só vale a pena trancar se isto aparecer na prática.
+        // Uma dúvida pendente tem sempre pelo menos o voto do autor. Sem votos (dados antigos ou
+        // alterações diretas na BD), não passa a respondida: garante-se a invariante.
+        var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
+        if (votes == 0)
+        {
+            return Conflict(new ErrorResponse("Esta dúvida não tem votos."));
+        }
+
         question.Status = QuestionStatus.Answered;
         question.AnsweredAt = DateTime.UtcNow;
         await _db.SaveChangesAsync();
 
-        var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
+        if (tx is not null)
+        {
+            await tx.CommitAsync();
+        }
+
         await _notifier.QuestionChangedAsync(question.SessionId, new QuestionDto(
             question.Id,
             question.Text,
@@ -241,6 +279,28 @@ public class QuestionsController : ControllerBase
             question.AnsweredAt));
 
         return Ok(new QuestionStatusResponse(question.Id, StatusText(question.Status)));
+    }
+
+    // Os pedidos que escrevem na dúvida repetem depois de um deadlock (1205) e, se o conflito
+    // persistir, devolvem 409 em vez de 500. O InMemory dos testes não tem transações nem deadlocks.
+    private async Task<IActionResult> WithDeadlockRetryAsync(Func<Task<IActionResult>> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await action();
+            }
+            catch (Exception ex) when (SqlServerErrors.IsDeadlock(ex))
+            {
+                _db.ChangeTracker.Clear();
+                if (attempt >= 3)
+                {
+                    return Conflict(new ErrorResponse(
+                        "A sala foi alterada ao mesmo tempo por outro pedido. Atualiza e tenta outra vez."));
+                }
+            }
+        }
     }
 
     private static string StatusText(QuestionStatus status) => status.ToString().ToLowerInvariant();
