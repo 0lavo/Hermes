@@ -92,7 +92,7 @@ function handleTextareaKeydown(event: KeyboardEvent) {
 }
 
 async function handleLeaveRoom() {
-  await router.push({ name: 'MyRooms' })
+  await router.push({ name: 'MyRooms', query: { tab: 'joined' } })
 }
 
 function handleIdentityChanged(result: { code: string; anonymous: boolean }) {

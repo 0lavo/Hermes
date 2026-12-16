@@ -134,7 +134,31 @@ describe('JoinRoomModal - US09', () => {
     expect(wrapper.emitted('joined')).toBeUndefined()
   })
 
-  it('impede duas submissões enquanto o pedido está pendente', async () => {
+  it.each([
+    [409, 'Esta sala não tem uma sessão ativa.'],
+    [429, 'Demasiados pedidos. Aguarda 15s e tenta novamente.'],
+  ])('mantém a confirmação de reentrada aberta ao receber %i', async (status, message) => {
+    await wrapper.setProps({
+      open: false,
+      rejoinRoom: { code: '482913', name: 'Computer Science', anonymous: true },
+    })
+    await wrapper.setProps({ open: true })
+    mockedJoinRoom.mockRejectedValue({
+      isAxiosError: true,
+      response: { status, headers: { 'retry-after': '15' } },
+    })
+
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(mockedJoinRoom).toHaveBeenCalledExactlyOnceWith('482913', true)
+    expect(wrapper.get('[role="alert"]').text()).toBe(message)
+    expect(wrapper.findAll<HTMLInputElement>('input[type="radio"]')[1]?.element.checked).toBe(true)
+    expect(wrapper.emitted('joined')).toBeUndefined()
+    expect(wrapper.emitted('close')).toBeUndefined()
+  })
+
+  it.each([false, true])('impede duas submissões enquanto o pedido está pendente (reentrada=%s)', async (rejoin) => {
     let resolveRequest!: (value: { anonymous: boolean }) => void
 
     mockedJoinRoom.mockImplementation(
@@ -144,8 +168,16 @@ describe('JoinRoomModal - US09', () => {
         }),
     )
 
-    await wrapper.get('#join-room-code').setValue('482913')
-    await wrapper.findAll('input[type="radio"]')[1]!.setValue()
+    if (rejoin) {
+      await wrapper.setProps({
+        open: false,
+        rejoinRoom: { code: '482913', name: 'Computer Science', anonymous: true },
+      })
+      await wrapper.setProps({ open: true })
+    } else {
+      await wrapper.get('#join-room-code').setValue('482913')
+      await wrapper.findAll('input[type="radio"]')[1]!.setValue()
+    }
 
     await wrapper.get('form').trigger('submit')
     await wrapper.get('form').trigger('submit')
