@@ -13,6 +13,10 @@ public class Room
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    // null = sala normal. Preenchido ao arquivar (T48): a sala sai de "As minhas salas" e não aceita start nem join,
+    // mas guarda todas as sessões, dúvidas e votos. Restaurar volta a pô-la a null, sem criar sessão.
+    public DateTime? ArchivedAt { get; set; }
+
     // Uma sala tem várias sessões (aulas), mas só uma ativa de cada vez.
     public List<Session> Sessions { get; set; } = new();
 }

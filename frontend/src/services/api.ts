@@ -55,14 +55,19 @@ export function getRateLimitInfo(error: unknown): RateLimitErrorInfo | null {
       ? (error.response.data as { message: string }).message
       : null
 
-  const fallbackMessage = retryAfterSeconds
-    ? `Too many requests. Please wait ${retryAfterSeconds}s and try again.`
-    : 'Too many requests. Please wait a moment and try again.'
+  const retryMessage = retryAfterSeconds
+    ? `Aguarda ${retryAfterSeconds}s e tenta novamente.`
+    : 'Aguarda um momento e tenta novamente.'
+  const message = serverMessage || 'Demasiados pedidos.'
+  // The response interceptor and its callers can format the same error.
+  const userMessage = (retryAfterSeconds || !serverMessage) && !message.endsWith(retryMessage)
+    ? `${message} ${retryMessage}`
+    : message
 
   return {
     isRateLimited: true,
     retryAfterSeconds,
-    userMessage: serverMessage || fallbackMessage,
+    userMessage,
   }
 }
 

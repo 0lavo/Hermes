@@ -6,7 +6,7 @@ import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import router from '@/router'
 import { getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type Room, type RoomDetails } from '@/services/roomService'
-import { answerQuestion, getQuestions, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
+import { answerQuestion, createQuestion, getQuestions, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
 import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
 
 vi.mock('@/stores/auth', () => ({
@@ -23,6 +23,7 @@ vi.mock('@/services/roomService', () => ({
 }))
 vi.mock('@/services/questionService', () => ({
   answerQuestion: vi.fn<typeof answerQuestion>(),
+  createQuestion: vi.fn<typeof createQuestion>(),
   getQuestions: vi.fn<typeof getQuestions>(),
 }))
 vi.mock('@/services/signalRService', () => ({
@@ -222,6 +223,43 @@ describe('Student classroom navigation', () => {
     expect(stopEnded).toHaveBeenCalledOnce()
     expect(stopRecovery).toHaveBeenCalledOnce()
     expect(stopQuestions).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the draft on 429 and sends only one request while submission is pending', async () => {
+    const rateLimitError = {
+      isAxiosError: true,
+      response: {
+        status: 429,
+        headers: { 'retry-after': '30' },
+        data: { message: 'Limite de pedidos atingido.' },
+      },
+    }
+    let rejectRequest!: (error: typeof rateLimitError) => void
+    vi.mocked(createQuestion).mockReturnValueOnce(new Promise((_, reject) => {
+      rejectRequest = reject
+    }))
+    await openRoom(code)
+
+    const input = wrapper.get<HTMLTextAreaElement>('#question-text')
+    const form = wrapper.get('form:has(#question-text)')
+    const draft = '  Can you repeat the example?  '
+    await input.setValue(draft)
+    await form.trigger('submit')
+    await form.trigger('submit')
+    expect(createQuestion).toHaveBeenCalledExactlyOnceWith(code, draft.trim())
+
+    rejectRequest(rateLimitError)
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(
+      'Limite de pedidos atingido. Aguarda 30s e tenta novamente.',
+    )
+    expect(input.element.value).toBe(draft)
+
+    vi.mocked(createQuestion).mockResolvedValueOnce(question(1, 0))
+    await form.trigger('submit')
+    await flushPromises()
+    expect(createQuestion).toHaveBeenCalledTimes(2)
+    expect(input.element.value).toBe('')
   })
 
   it('recovers identity via GET and changes it from the explicit join response', async () => {

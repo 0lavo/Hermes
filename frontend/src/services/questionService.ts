@@ -5,7 +5,7 @@ export type QuestionStatus = 'pending' | 'answered'
 export interface Question {
   id: number
   text: string
-  status: QuestionStatus  
+  status: QuestionStatus
   votes: number
   author: string | null
   createdAt: string
