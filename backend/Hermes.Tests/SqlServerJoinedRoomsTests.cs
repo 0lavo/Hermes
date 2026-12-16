@@ -1,4 +1,6 @@
+using System.Net;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -40,5 +42,15 @@ public class SqlServerJoinedRoomsTests : IClassFixture<SqlServerHermesApiFactory
             Assert.EndsWith("Z", item.GetProperty("lastActivityAt").GetString());
             Assert.True(item.GetProperty("lastActivityAt").GetDateTime() > item.GetProperty("createdAt").GetDateTime());
         }
+
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+        using var reopened = JsonDocument.Parse(await student.GetStringAsync("/api/sessions/joined"));
+        var oldMembership = Assert.Single(reopened.RootElement.EnumerateArray());
+        Assert.Equal("active", oldMembership.GetProperty("status").GetString());
+        Assert.True(oldMembership.GetProperty("anonymous").GetBoolean());
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.GetAsync($"/api/sessions/{room.Code}")).StatusCode);
+
+        await using var db = _factory.CreateDbContext();
+        Assert.False(await db.Participants.AnyAsync(p => p.Session.Room.Code == room.Code && p.Session.EndedAt == null));
     }
 }
