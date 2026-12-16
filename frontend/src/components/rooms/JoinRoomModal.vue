@@ -6,6 +6,7 @@ import axios from 'axios'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import { getRateLimitInfo } from '@/services/api'
 import { joinRoom } from '@/services/roomService'
 import { useAuthStore } from '@/stores/auth'
 
@@ -104,6 +105,13 @@ async function handleSubmit() {
       case 409:
         serverError.value = 'Esta sala não tem uma sessão ativa.'
         break
+      case 429: {
+        const rateLimit = getRateLimitInfo(error)
+        serverError.value = rateLimit?.retryAfterSeconds
+          ? `Demasiados pedidos. Aguarda ${rateLimit.retryAfterSeconds}s e tenta novamente.`
+          : 'Demasiados pedidos. Aguarda um momento e tenta novamente.'
+        break
+      }
       default:
         serverError.value = props.roomCode
           ? 'Não foi possível alterar a identidade. Tenta novamente.'

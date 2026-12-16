@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Hermes.Api.Auth;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -12,8 +13,16 @@ namespace Hermes.Tests;
 // A fábrica é partilhada pela classe: cada teste usa utilizadores novos, logo partições novas.
 public class RoomRateLimitTests : IClassFixture<RoomRateLimitTests.TightRoomLimitsFactory>
 {
+    private const string FrontendOrigin = "https://hermes.exemplo.pt";
+
     public sealed class TightRoomLimitsFactory : HermesApiFactory
     {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("Cors:AllowedOrigins:0", FrontendOrigin);
+        }
+
         protected override void ConfigureRateLimits(RateLimitOptions limits)
         {
             base.ConfigureRateLimits(limits);
@@ -35,7 +44,7 @@ public class RoomRateLimitTests : IClassFixture<RoomRateLimitTests.TightRoomLimi
         client.PostAsJsonAsync($"/api/sessions/{code}/join", new { anonymous = true });
 
     [Fact]
-    public async Task Join_ExcedeLimite_Devolve429ComRetryAfter()
+    public async Task Join_ExcedeLimite_Devolve429ComRetryAfterExpostoAoFrontend()
     {
         var owner = await _factory.NewUserClientAsync();
         var student = await _factory.NewUserClientAsync();
@@ -44,10 +53,13 @@ public class RoomRateLimitTests : IClassFixture<RoomRateLimitTests.TightRoomLimi
         Assert.Equal(HttpStatusCode.OK, (await JoinAsync(student, room.Code)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await JoinAsync(student, room.Code)).StatusCode);
 
+        student.DefaultRequestHeaders.Add("Origin", FrontendOrigin);
         var response = await JoinAsync(student, room.Code);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
         Assert.True(response.Headers.Contains("Retry-After"), "A resposta 429 deve trazer Retry-After.");
+        Assert.Equal(FrontendOrigin, Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Contains("Retry-After", response.Headers.GetValues("Access-Control-Expose-Headers"));
     }
 
     [Fact]
