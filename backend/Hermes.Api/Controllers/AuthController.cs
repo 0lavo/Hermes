@@ -39,7 +39,7 @@ public class AuthController : ControllerBase
 
         if (await _db.Users.AnyAsync(u => u.Email == email))
         {
-            return Conflict(new { message = "Este e-mail já está registado." });
+            return Conflict(new ErrorResponse("Este e-mail já está registado."));
         }
 
         var user = new User
@@ -50,7 +50,15 @@ public class AuthController : ControllerBase
         };
 
         _db.Users.Add(user);
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (Exception ex) when (SqlServerErrors.IsUniqueViolation(ex))
+        {
+            _db.Entry(user).State = EntityState.Detached;
+            return Conflict(new ErrorResponse("Este e-mail já está registado."));
+        }
 
         return StatusCode(StatusCodes.Status201Created, ToResponse(user));
     }
@@ -134,23 +142,36 @@ public class AuthController : ControllerBase
 
         // Já existe uma conta por password com este e-mail: não se liga automaticamente,
         // porque o registo por password não confirma o e-mail.
-        if (await _db.Users.AnyAsync(u => u.Email == email))
+        if (!await _db.Users.AnyAsync(u => u.Email == email))
         {
-            return Conflict(new { message = "Já existe uma conta com este e-mail. Entra com e-mail e password." });
+            var name = info.Name.Trim();
+            user = new User
+            {
+                Name = name.Length > 100 ? name[..100] : name,
+                Email = email,
+                GoogleSubject = info.Subject
+            };
+
+            _db.Users.Add(user);
+            try
+            {
+                await _db.SaveChangesAsync();
+                return StatusCode(StatusCodes.Status201Created, ToResponse(user));
+            }
+            catch (Exception ex) when (SqlServerErrors.IsUniqueViolation(ex))
+            {
+                _db.Entry(user).State = EntityState.Detached;
+            }
         }
 
-        var name = info.Name.Trim();
-        user = new User
+        // Outro pedido pode ter criado a conta desde a primeira pesquisa pelo identificador Google.
+        user = await _db.Users.FirstOrDefaultAsync(u => u.GoogleSubject == info.Subject);
+        if (user is not null)
         {
-            Name = name.Length > 100 ? name[..100] : name,
-            Email = email,
-            GoogleSubject = info.Subject
-        };
+            return Ok(ToResponse(user));
+        }
 
-        _db.Users.Add(user);
-        await _db.SaveChangesAsync();
-
-        return StatusCode(StatusCodes.Status201Created, ToResponse(user));
+        return Conflict(new ErrorResponse("Já existe uma conta com este e-mail. Entra com e-mail e password."));
     }
 
     // Devolve o utilizador do token (o frontend usa-o para recuperar a sessão).

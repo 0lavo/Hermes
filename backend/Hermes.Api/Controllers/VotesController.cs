@@ -38,7 +38,7 @@ public class VotesController : ControllerBase
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Vote(int id)
     {
         var userId = User.GetUserId();
@@ -53,7 +53,7 @@ public class VotesController : ControllerBase
             {
                 return await VoteOnceAsync(id, userId.Value);
             }
-            catch (Exception ex) when (SqlServerErrors.IsDeadlock(ex))
+            catch (Exception ex) when (SqlServerErrors.IsDeadlock(ex) || SqlServerErrors.IsUniqueViolation(ex))
             {
                 _db.ChangeTracker.Clear();
                 if (attempt >= 3)
@@ -61,14 +61,6 @@ public class VotesController : ControllerBase
                     return Conflict(new ErrorResponse(
                         "A sala foi alterada ao mesmo tempo por outro pedido. Atualiza e tenta outra vez."));
                 }
-            }
-            catch (Exception ex) when (SqlServerErrors.IsUniqueViolation(ex))
-            {
-                // Duplo clique: a chave primária (QuestionId, ParticipantId) travou o segundo pedido.
-                // O voto do primeiro já conta e o primeiro pedido já avisou a sala; devolve-se só a contagem.
-                _db.ChangeTracker.Clear();
-                var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
-                return Ok(new VoteResponse(id, votes));
             }
         }
     }
@@ -120,7 +112,7 @@ public class VotesController : ControllerBase
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Unvote(int id)
     {
         var userId = User.GetUserId();

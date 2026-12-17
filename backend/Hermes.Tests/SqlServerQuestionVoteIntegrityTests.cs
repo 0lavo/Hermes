@@ -18,6 +18,30 @@ public class SqlServerQuestionVoteIntegrityTests : IClassFixture<SqlServerHermes
         _factory = factory;
     }
 
+    [SqlServerFact]
+    public async Task DoisVotosDoMesmoAlunoEmParalelo_ContamUmaSoVez()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var voter = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code);
+        await voter.JoinAsync(room.Code);
+        var question = await author.CreateQuestionAsync(room.Code, "Dúvida");
+        var url = $"/api/questions/{question.Id}/votes";
+
+        var responses = await Task.WhenAll(voter.PostAsync(url, null), voter.PostAsync(url, null));
+
+        foreach (var response in responses)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(2, (await response.Content.ReadFromJsonAsync<VoteResponse>())!.Votes);
+        }
+
+        await using var db = _factory.CreateDbContext();
+        Assert.Equal(2, await db.Votes.CountAsync(v => v.QuestionId == question.Id));
+    }
+
     // O caso que o atalho antigo do UpdateStatus deixava passar: o dono responde enquanto o
     // autor retira o único voto. Tem de ganhar um dos dois; nunca uma dúvida respondida com 0 votos
     // nem uma dúvida removida que depois foi respondida.
