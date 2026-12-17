@@ -7,7 +7,6 @@ using Hermes.Api.Questions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Hermes.Api.Controllers;
@@ -30,6 +29,8 @@ public class VotesController : ControllerBase
     }
 
     // Dá o teu voto à dúvida (RF13). Votar outra vez não faz nada: devolve a contagem atual.
+    // O voto entra numa transação Serializable: a dúvida não pode ser respondida nem removida
+    // a meio, e o voto não fica gravado numa dúvida que já não aceita votos.
     [HttpPost]
     [EnableRateLimiting(AuthRateLimiting.VotePolicy)]
     [ProducesResponseType(typeof(VoteResponse), StatusCodes.Status200OK)]
@@ -46,53 +47,52 @@ public class VotesController : ControllerBase
             return Unauthorized();
         }
 
-        var (question, participant, error) = await LoadAsync(id, userId.Value);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await VoteOnceAsync(id, userId.Value);
+            }
+            catch (Exception ex) when (SqlServerErrors.IsDeadlock(ex) || SqlServerErrors.IsUniqueViolation(ex))
+            {
+                _db.ChangeTracker.Clear();
+                if (attempt >= 3)
+                {
+                    return Conflict(new ErrorResponse(
+                        "A sala foi alterada ao mesmo tempo por outro pedido. Atualiza e tenta outra vez."));
+                }
+            }
+        }
+    }
+
+    private async Task<IActionResult> VoteOnceAsync(int id, int userId)
+    {
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+            : null;
+
+        var (question, participant, error) = await LoadAsync(id, userId);
         if (error is not null)
         {
             return error;
         }
 
         var alreadyVoted = await _db.Votes.AnyAsync(v => v.QuestionId == id && v.ParticipantId == participant!.Id);
+        var inserted = false;
         if (!alreadyVoted)
         {
             _db.Votes.Add(new Vote { QuestionId = id, ParticipantId = participant!.Id });
-            var inserted = false;
-            try
-            {
-                await _db.SaveChangesAsync();
-                inserted = true;
-            }
-            catch (DbUpdateException ex) when (IsDuplicateVote(ex))
-            {
-                // Duplo clique: a chave primária (QuestionId, ParticipantId) trava o segundo pedido
-                // e o voto do primeiro já conta. Qualquer outro erro de gravação sobe (500) em vez
-                // de ser devolvido como sucesso.
-                _db.ChangeTracker.Clear();
-            }
-
-            // A dúvida pode ter passado a Removed entretanto (o último voto saiu ao mesmo tempo).
-            // O voto que acabámos de gravar desfaz-se e o pedido devolve 404: uma dúvida removida
-            // não volta a aparecer na lista por causa de um voto que chegou tarde.
-            if (inserted)
-            {
-                _db.ChangeTracker.Clear();
-                var status = await _db.Questions.Where(q => q.Id == id).Select(q => q.Status).FirstOrDefaultAsync();
-                if (status == QuestionStatus.Removed)
-                {
-                    var mine = await _db.Votes.FirstOrDefaultAsync(v => v.QuestionId == id && v.ParticipantId == participant!.Id);
-                    if (mine is not null)
-                    {
-                        _db.Votes.Remove(mine);
-                        await _db.SaveChangesAsync();
-                    }
-
-                    return NotFound(new ErrorResponse("Dúvida não encontrada."));
-                }
-            }
+            await _db.SaveChangesAsync();
+            inserted = true;
         }
 
         var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
-        if (!alreadyVoted)
+        if (tx is not null)
+        {
+            await tx.CommitAsync();
+        }
+
+        if (inserted)
         {
             await _notifier.QuestionChangedAsync(question!.SessionId, ToDto(question, votes));
         }
@@ -121,37 +121,29 @@ public class VotesController : ControllerBase
             return Unauthorized();
         }
 
-        var (question, participant, error) = await LoadAsync(id, userId.Value);
-        if (error is not null)
-        {
-            return error;
-        }
-
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                return await UnvoteOnceAsync(id, question!, participant!);
+                return await UnvoteOnceAsync(id, userId.Value);
             }
-            catch (DbUpdateException ex) when (attempt < 3 && IsDeadlock(ex))
+            catch (Exception ex) when (SqlServerErrors.IsDeadlock(ex))
             {
                 // 1205: dois alunos a retirar os últimos votos ao mesmo tempo, e o SQL Server desfez
-                // esta transação. Recarrega-se a dúvida e repete-se; a repetição vê o estado consolidado.
+                // esta transação. Recarrega-se o estado e repete-se; a repetição vê o estado consolidado.
                 _db.ChangeTracker.Clear();
-                question = await _db.Questions
-                    .Include(q => q.Session).ThenInclude(s => s.Room)
-                    .Include(q => q.Author).ThenInclude(p => p.User)
-                    .FirstOrDefaultAsync(q => q.Id == id);
-                if (question is null)
+                if (attempt >= 3)
                 {
-                    return NotFound(new ErrorResponse("Dúvida não encontrada."));
+                    return Conflict(new ErrorResponse(
+                        "A sala foi alterada ao mesmo tempo por outro pedido. Atualiza e tenta outra vez."));
                 }
             }
         }
     }
 
     // Retira o voto e, se a dúvida ficar sem votos, passa-a a Removed na mesma transação (tudo ou nada).
-    private async Task<IActionResult> UnvoteOnceAsync(int id, Question question, Participant participant)
+    // A dúvida é lida dentro da transação: nunca se grava por cima de um estado que outro pedido mudou.
+    private async Task<IActionResult> UnvoteOnceAsync(int id, int userId)
     {
         // A transação só existe nos providers relacionais (SQL Server); o InMemory dos testes ignora-a,
         // e lá não há escritas concorrentes para serializar.
@@ -159,7 +151,13 @@ public class VotesController : ControllerBase
             ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
             : null;
 
-        var vote = await _db.Votes.FirstOrDefaultAsync(v => v.QuestionId == id && v.ParticipantId == participant.Id);
+        var (question, participant, error) = await LoadAsync(id, userId);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        var vote = await _db.Votes.FirstOrDefaultAsync(v => v.QuestionId == id && v.ParticipantId == participant!.Id);
         if (vote is not null)
         {
             _db.Votes.Remove(vote);
@@ -168,7 +166,7 @@ public class VotesController : ControllerBase
 
         var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
         var removed = votes == 0;
-        if (removed && question.Status != QuestionStatus.Removed)
+        if (removed && question!.Status != QuestionStatus.Removed)
         {
             question.Status = QuestionStatus.Removed;
             await _db.SaveChangesAsync();
@@ -184,11 +182,11 @@ public class VotesController : ControllerBase
         {
             if (removed)
             {
-                await _notifier.QuestionRemovedAsync(question.SessionId, id);
+                await _notifier.QuestionRemovedAsync(question!.SessionId, id);
             }
             else
             {
-                await _notifier.QuestionChangedAsync(question.SessionId, ToDto(question, votes));
+                await _notifier.QuestionChangedAsync(question!.SessionId, ToDto(question, votes));
             }
         }
 
@@ -204,15 +202,6 @@ public class VotesController : ControllerBase
         q.IsAnonymous ? null : q.Author.User.Name,
         q.CreatedAt,
         q.AnsweredAt);
-
-    // 2627 = chave primária/unique violada, 2601 = índice único duplicado: é o duplo clique no voto.
-    // Só esses casos são engolidos; o resto (FK, constraint, trigger) tem de falhar a sério.
-    private static bool IsDuplicateVote(DbUpdateException exception) =>
-        exception.InnerException is SqlException sql && sql.Number is 2627 or 2601;
-
-    // 1205 = deadlock: o SQL Server escolheu-nos como vítima e desfez a transação. Repete-se em vez de 500.
-    private static bool IsDeadlock(DbUpdateException exception) =>
-        exception.InnerException is SqlException sql && sql.Number == 1205;
 
     // Carrega a dúvida e valida que o utilizador é participante da sessão ativa a que ela pertence.
     private async Task<(Question? Question, Participant? Participant, IActionResult? Error)> LoadAsync(int id, int userId)

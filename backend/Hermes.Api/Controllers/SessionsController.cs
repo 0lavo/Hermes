@@ -37,6 +37,7 @@ public class SessionsController : ControllerBase
     [ProducesResponseType(typeof(RoomDto), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Create(
         // Allow: o corpo é opcional, um POST sem corpo também cria a sala.
         [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] CreateRoomRequest? request)
@@ -47,14 +48,26 @@ public class SessionsController : ControllerBase
             return Unauthorized();
         }
 
-        var code = await NewRoomCodeAsync();
-        var name = string.IsNullOrWhiteSpace(request?.Name) ? $"Sala {code}" : request.Name.Trim();
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var code = await NewRoomCodeAsync();
+            var name = string.IsNullOrWhiteSpace(request?.Name) ? $"Sala {code}" : request.Name.Trim();
 
-        var room = new Room { Code = code, Name = name, OwnerId = userId.Value };
-        _db.Rooms.Add(room);
-        await _db.SaveChangesAsync();
+            var room = new Room { Code = code, Name = name, OwnerId = userId.Value };
+            _db.Rooms.Add(room);
+            try
+            {
+                await _db.SaveChangesAsync();
+                return StatusCode(StatusCodes.Status201Created,
+                    new RoomDto(room.Code, room.Name, "created", room.CreatedAt, null, room.CreatedAt));
+            }
+            catch (Exception ex) when (SqlServerErrors.IsUniqueViolation(ex))
+            {
+                _db.Entry(room).State = EntityState.Detached;
+            }
+        }
 
-        return StatusCode(StatusCodes.Status201Created, new RoomDto(room.Code, room.Name, "created", room.CreatedAt, null, room.CreatedAt));
+        return Conflict(new ErrorResponse("Não foi possível gerar um código de sala. Tenta novamente."));
     }
 
     // As salas de que o utilizador é dono, das mais recentes para as mais antigas ("As minhas salas").
@@ -541,8 +554,6 @@ public class SessionsController : ControllerBase
         : StatusCode(StatusCodes.Status403Forbidden, new ErrorResponse("Só o dono da sala pode fazer isto."));
 
     // Código curto e numérico, estilo Kahoot: fácil de ditar e de escrever no telemóvel.
-    // shortcut: dois creates ao mesmo tempo podem sortear o mesmo código e o segundo dá 500 (índice único);
-    // com 900 000 códigos é muito improvável. Se acontecer, apanhar a DbUpdateException e tentar outra vez.
     private async Task<string> NewRoomCodeAsync()
     {
         string code;

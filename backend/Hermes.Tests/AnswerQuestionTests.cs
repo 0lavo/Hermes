@@ -1,6 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
+using Hermes.Api.Data;
+using Hermes.Api.Entities;
 using Hermes.Api.Questions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -110,6 +114,43 @@ public class AnswerQuestionTests : IClassFixture<HermesApiFactory>
         var response = await owner.PatchAsJsonAsync($"/api/questions/{question.Id}/status", new { status = "answered" });
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task UpdateStatus_DuvidaPendenteSemVotos_Devolve409()
+    {
+        var (owner, _, room, question) = await ArrangeAsync();
+
+        // Estado anómalo (por exemplo, dados antigos): uma pendente sem votos não pode passar a respondida.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HermesDbContext>();
+            var votes = await db.Votes.Where(v => v.QuestionId == question.Id).ToListAsync();
+            db.Votes.RemoveRange(votes);
+            await db.SaveChangesAsync();
+        }
+
+        var response = await owner.PatchAsJsonAsync($"/api/questions/{question.Id}/status", new { status = "answered" });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var pending = await owner.GetFromJsonAsync<List<QuestionItemDto>>($"/api/sessions/{room}/questions");
+        Assert.Equal("pending", Assert.Single(pending!).Status);
+    }
+
+    [Fact]
+    public async Task Unvote_EmDuvidaRespondida_Devolve409ENaoAlteraOVoto()
+    {
+        var (owner, student, room, question) = await ArrangeAsync();
+        (await owner.PatchAsJsonAsync($"/api/questions/{question.Id}/status", new { status = "answered" }))
+            .EnsureSuccessStatusCode();
+
+        var response = await student.DeleteAsync($"/api/questions/{question.Id}/votes");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var answered = await owner.GetFromJsonAsync<List<QuestionItemDto>>($"/api/sessions/{room}/questions?status=answered");
+        var item = Assert.Single(answered!);
+        Assert.Equal("answered", item.Status);
+        Assert.Equal(1, item.Votes);
     }
 
     [Fact]
