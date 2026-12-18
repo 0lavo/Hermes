@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { useRoomActivityStore } from '@/stores/roomActivity'
 import { useStudentRoomNavigation } from '@/composables/useStudentRoomNavigation'
 import {
   createRoom,
   endRoom,
+  getJoinedRooms,
   getMyRooms,
   startRoom,
+  type JoinedRoom,
   type Room,
 } from '@/services/roomService'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
@@ -34,15 +35,60 @@ type RoomExtended = Omit<Room, 'status'> & {
   updated_at?: string | null
 }
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
-const { activityByCode, recordActivity } = useRoomActivityStore()
 const { enterStudentRoom } = useStudentRoomNavigation()
 
 const rooms = ref<RoomExtended[]>([])
 const isLoading = ref(false)
+const roomsLoadError = ref('')
 const errorMessage = ref('')
 const copiedKey = ref<string | null>(null)
+
+const joinedRooms = ref<JoinedRoom[]>([])
+const isLoadingJoinedRooms = ref(false)
+const joinedRoomsError = ref('')
+
+const roomTabs = [
+  { id: 'my-rooms', label: 'My Rooms' },
+  { id: 'joined-rooms', label: 'Joined Rooms' },
+  { id: 'archives', label: 'Archives' },
+] as const
+const selectedTab = ref<(typeof roomTabs)[number]['id']>('my-rooms')
+
+watch(
+  () => route.query.tab,
+  (tab) => { selectedTab.value = tab === 'joined' ? 'joined-rooms' : 'my-rooms' },
+  { immediate: true },
+)
+
+function handleTabKeydown(event: KeyboardEvent) {
+  const tabs = (event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  const current = roomTabs.findIndex((tab) => tab.id === selectedTab.value)
+  let next: number
+
+  switch (event.key) {
+    case 'ArrowRight':
+      next = (current + 1) % roomTabs.length
+      break
+    case 'ArrowLeft':
+      next = (current - 1 + roomTabs.length) % roomTabs.length
+      break
+    case 'Home':
+      next = 0
+      break
+    case 'End':
+      next = roomTabs.length - 1
+      break
+    default:
+      return
+  }
+
+  event.preventDefault()
+  selectedTab.value = roomTabs[next]!.id
+  tabs[next]?.focus()
+}
 
 // Room filter
 const roomFilter = ref<'all' | 'Live' | 'Ready'>('all')
@@ -51,6 +97,7 @@ const showAllRooms = ref(false)
 
 // Join room modal
 const isJoinOpen = ref(false)
+const roomToRejoin = ref<JoinedRoom>()
 
 // Create room modal
 const isCreateOpen = ref(false)
@@ -73,11 +120,6 @@ const roomToDelete = ref<RoomExtended | null>(null)
 const dateFilter = ref<'all' | 'today' | 'week' | 'month'>('all')
 const pageSize = 4
 const currentPage = ref(1)
-
-function getRoomKey(room: RoomExtended): string {
-  if (room.code && room.code.trim()) return `code:${room.code.trim()}`
-  return `id:${String(room.id)}`
-}
 
 function normalizeStatus(rawStatus: unknown): DisplayRoomStatus {
   const value = String(rawStatus ?? '').trim().toLowerCase()
@@ -139,27 +181,12 @@ const allActivePool = computed(() =>
   }),
 )
 
-function getRoomStartTime(room: RoomExtended): number | undefined {
-  return [room.startedAt, room.started_at]
-    .map((value) => value ? Date.parse(value) : NaN)
-    .find(Number.isFinite)
-}
-
 const activeRooms = computed(() => {
   const filtered = allActivePool.value.filter(
     (room) => roomFilter.value === 'all' || normalizeStatus(room.status) === roomFilter.value,
   )
 
-  return filtered.sort((a, b) => {
-    const aActivity = activityByCode.get(a.code)
-    const bActivity = activityByCode.get(b.code)
-    const aTime = Math.max(aActivity?.timestamp ?? 0, getRoomStartTime(a) ?? 0)
-    const bTime = Math.max(bActivity?.timestamp ?? 0, getRoomStartTime(b) ?? 0)
-
-    return bTime - aTime ||
-      (bActivity?.order ?? 0) - (aActivity?.order ?? 0) ||
-      Number(b.status === 'Live') - Number(a.status === 'Live')
-  })
+  return filtered.sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))
 })
 
 const visibleRooms = computed(() =>
@@ -218,12 +245,9 @@ watch([dateFilter, archivedRooms], () => {
   }
 })
 
-function formatDateTime(room: RoomExtended): string {
-  const raw = getRoomDateValue(room)
-
-  if (!raw) return 'Date unavailable'
-
+function formatDateTime(raw: string): string {
   const date = new Date(raw)
+  if (Number.isNaN(date.getTime())) return 'Date unavailable'
 
   return date.toLocaleString('pt-PT', {
     day: '2-digit',
@@ -237,15 +261,29 @@ function formatDateTime(room: RoomExtended): string {
 
 async function loadRooms(showLoading = true) {
   if (showLoading) isLoading.value = true
-  errorMessage.value = ''
+  roomsLoadError.value = ''
 
   try {
-    const fetched = (await getMyRooms()) as RoomExtended[]
-    rooms.value = applyApiRooms(fetched)
+    rooms.value = applyApiRooms(await getMyRooms())
   } catch {
-    errorMessage.value = 'Could not load rooms.'
+    roomsLoadError.value = 'Could not load rooms.'
   } finally {
     isLoading.value = false
+  }
+}
+
+async function loadJoinedRooms() {
+  isLoadingJoinedRooms.value = true
+  joinedRoomsError.value = ''
+
+  try {
+    joinedRooms.value = (await getJoinedRooms()).sort(
+      (a, b) => Date.parse(b.lastJoinedAt) - Date.parse(a.lastJoinedAt),
+    )
+  } catch {
+    joinedRoomsError.value = 'Could not load joined rooms.'
+  } finally {
+    isLoadingJoinedRooms.value = false
   }
 }
 
@@ -253,8 +291,16 @@ function openJoinModal() {
   isJoinOpen.value = true
 }
 
+function openRejoinModal(room: JoinedRoom) {
+  if (room.status !== 'active') return
+
+  roomToRejoin.value = room
+  openJoinModal()
+}
+
 function closeJoinModal() {
   isJoinOpen.value = false
+  roomToRejoin.value = undefined
 }
 
 function openCreateModal() {
@@ -313,11 +359,9 @@ async function confirmStartRoom() {
 
   try {
     const started = await startRoom(roomCode)
-    const key = getRoomKey(target)
-    recordActivity(roomCode, getRoomStartTime(started))
     rooms.value = [
       { ...target, startedAt: undefined, started_at: undefined, ...started, status: 'Live' },
-      ...rooms.value.filter((room) => getRoomKey(room) !== key),
+      ...rooms.value.filter((room) => room.code !== roomCode),
     ]
     roomToStart.value = null
     await openDashboard(roomCode)
@@ -347,7 +391,6 @@ async function confirmEndRoom() {
 
   try {
     await endRoom(target.code)
-    recordActivity(target.code)
     target.status = 'Ready'
     roomToEnd.value = null
 
@@ -408,7 +451,7 @@ function handleExportCsv() {
     room.name,
     getRoomDescription(room),
     room.code,
-    formatDateTime(room),
+    formatDateTime(getRoomDateValue(room)),
     normalizeStatus(room.status),
   ])
 
@@ -434,7 +477,7 @@ function handleExportCsv() {
 }
 
 async function handleCopyCode(room: RoomExtended) {
-  const key = getRoomKey(room)
+  const key = room.code
   try {
     await navigator.clipboard.writeText(room.code)
     copiedKey.value = key
@@ -455,6 +498,7 @@ async function handleLogout() {
 
 onMounted(() => {
   void loadRooms()
+  void loadJoinedRooms()
 })
 </script>
 
@@ -511,16 +555,40 @@ onMounted(() => {
         {{ errorMessage }}
       </p>
 
-      <!-- Salas ativas e prontas -->
-      <section aria-labelledby="my-rooms-heading" class="mb-12 sm:mb-16">
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
-          <h2
-            id="my-rooms-heading"
-            class="text-lg sm:text-xl font-bold text-ink"
-          >
-            My Rooms
-          </h2>
+      <div
+        role="tablist"
+        aria-label="Room lists"
+        class="mb-5 grid grid-cols-3 gap-1 border-b border-rule-strong sm:flex sm:pr-44"
+        @keydown="handleTabKeydown"
+      >
+        <button
+          v-for="tab in roomTabs"
+          :id="`${tab.id}-tab`"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          :aria-controls="`${tab.id}-panel`"
+          :aria-selected="selectedTab === tab.id"
+          :tabindex="selectedTab === tab.id ? 0 : -1"
+          class="-mb-px min-h-11 min-w-0 cursor-pointer rounded-t-lg border-b-2 px-2 py-2 text-sm font-semibold transition-colors duration-150 focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-biro motion-reduce:transition-none sm:px-5"
+          :class="selectedTab === tab.id
+            ? 'border-b-biro bg-biro-soft text-biro'
+            : 'border-transparent text-muted hover:bg-panel-2 hover:text-ink'"
+          @click="selectedTab = tab.id"
+        >
+          {{ tab.label }}
+        </button>
+      </div>
 
+      <section
+        v-show="selectedTab === 'my-rooms'"
+        id="my-rooms-panel"
+        role="tabpanel"
+        aria-labelledby="my-rooms-tab"
+        tabindex="0"
+        class="sm:relative"
+      >
+        <div class="mb-4 flex justify-end sm:absolute sm:right-0 sm:bottom-full sm:mb-5 sm:-translate-y-0.5">
           <select
             id="room-filter"
             name="roomFilter"
@@ -537,6 +605,11 @@ onMounted(() => {
           Loading rooms...
         </p>
 
+        <BaseCard v-else-if="roomsLoadError" class="flex flex-col items-center gap-3 py-10">
+          <p role="alert" class="text-sm font-medium text-pen">{{ roomsLoadError }}</p>
+          <BaseButton variant="secondary" size="sm" @click="loadRooms()">Try again</BaseButton>
+        </BaseCard>
+
         <BaseCard
           v-else-if="activeRooms.length === 0"
           class="py-10 text-center"
@@ -552,7 +625,7 @@ onMounted(() => {
         >
           <BaseCard
             v-for="room in visibleRooms"
-            :key="getRoomKey(room)"
+            :key="room.code"
             :active="normalizeStatus(room.status) === 'Live'"
             class="flex flex-col justify-between gap-5"
           >
@@ -561,7 +634,7 @@ onMounted(() => {
                 :variant="normalizeStatus(room.status) === 'Live' ? 'live' : 'ready'"
                 :dot="true"
               >
-                {{ normalizeStatus(room.status) === 'Live' ? 'Live · Active' : 'Ready' }}
+                {{ normalizeStatus(room.status) === 'Live' ? 'Live' : 'Ready' }}
               </BaseBadge>
 
               <h3 class="mt-3 text-lg font-bold text-ink leading-snug break-words">
@@ -595,7 +668,7 @@ onMounted(() => {
                   class="shrink-0"
                   @click="handleCopyCode(room)"
                 >
-                  {{ copiedKey === getRoomKey(room) ? 'Copied!' : 'Copy' }}
+                  {{ copiedKey === room.code ? 'Copied!' : 'Copy' }}
                 </BaseButton>
               </div>
             </div>
@@ -660,7 +733,7 @@ onMounted(() => {
           </BaseCard>
         </div>
 
-        <div v-if="!isLoading && activeRooms.length > roomPreviewLimit" class="mt-5 flex justify-center">
+        <div v-if="!isLoading && !roomsLoadError && activeRooms.length > roomPreviewLimit" class="mt-5 flex justify-center">
           <BaseButton
             variant="secondary"
             class="w-full sm:w-auto sm:min-w-48"
@@ -672,21 +745,71 @@ onMounted(() => {
         </div>
       </section>
 
+      <section
+        v-show="selectedTab === 'joined-rooms'"
+        id="joined-rooms-panel"
+        role="tabpanel"
+        aria-labelledby="joined-rooms-tab"
+        tabindex="0"
+      >
+        <p v-if="isLoadingJoinedRooms" role="status" class="text-sm text-muted">
+          Loading joined rooms...
+        </p>
+
+        <BaseCard v-else-if="joinedRoomsError" class="flex flex-col items-center gap-3 py-10">
+          <p role="alert" class="text-sm font-medium text-pen">{{ joinedRoomsError }}</p>
+          <BaseButton variant="secondary" size="sm" @click="loadJoinedRooms">Try again</BaseButton>
+        </BaseCard>
+
+        <BaseCard v-else-if="joinedRooms.length === 0" class="py-10 text-center">
+          <p class="text-sm font-medium text-muted">You haven’t joined any rooms yet.</p>
+        </BaseCard>
+
+        <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <BaseCard
+            v-for="room in joinedRooms"
+            :key="room.code"
+            :active="room.status === 'active'"
+            class="flex flex-col justify-between gap-5"
+          >
+            <div>
+              <BaseBadge :variant="room.status === 'active' ? 'live' : 'ended'" dot>
+                {{ room.status === 'active' ? 'Live' : 'Ended' }}
+              </BaseBadge>
+              <h3 class="mt-3 break-words text-lg font-bold leading-snug text-ink">{{ room.name }}</h3>
+              <dl class="mt-3 grid gap-2 text-sm">
+                <div>
+                  <dt class="text-xs font-semibold text-muted">Teacher</dt>
+                  <dd class="break-words text-ink">{{ room.ownerName }}</dd>
+                </div>
+                <div>
+                  <dt class="text-xs font-semibold text-muted">Last joined</dt>
+                  <dd class="text-ink">
+                    <time :datetime="room.lastJoinedAt">{{ formatDateTime(room.lastJoinedAt) }}</time>
+                  </dd>
+                </div>
+              </dl>
+            </div>
+            <BaseButton v-if="room.status === 'active'" block @click="openRejoinModal(room)">
+              Rejoin room
+            </BaseButton>
+          </BaseCard>
+        </div>
+      </section>
+
       <!-- Arquivo -->
-      <section aria-labelledby="archives-heading">
+      <section
+        v-show="selectedTab === 'archives'"
+        id="archives-panel"
+        role="tabpanel"
+        aria-labelledby="archives-tab"
+        tabindex="0"
+      >
         <div
           class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 sm:gap-4 mb-4"
         >
           <div>
-            <div class="flex items-center gap-2">
-              <h2
-                id="archives-heading"
-                class="text-lg sm:text-xl font-bold text-ink"
-              >
-                Archives
-              </h2>
-              <BaseBadge variant="tag">Coming soon</BaseBadge>
-            </div>
+            <BaseBadge variant="tag">Coming soon</BaseBadge>
             <p class="text-sm text-muted mt-0.5">
               Archived rooms and past session history
             </p>
@@ -732,7 +855,7 @@ onMounted(() => {
 
             <div
               v-for="room in paginatedArchivedRooms"
-              :key="`mobile-${getRoomKey(room)}`"
+              :key="`mobile-${room.code}`"
               class="p-4 flex flex-col gap-3"
             >
               <div class="flex items-start justify-between gap-2">
@@ -754,7 +877,7 @@ onMounted(() => {
 
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
                 <span class="font-bold tracking-[0.06em] text-biro tabular-nums">{{ room.code }}</span>
-                <span class="tabular-nums">{{ formatDateTime(room) }}</span>
+                <span class="tabular-nums">{{ formatDateTime(getRoomDateValue(room)) }}</span>
               </div>
 
               <div class="grid grid-cols-3 gap-2 pt-1">
@@ -822,7 +945,7 @@ onMounted(() => {
 
                 <tr
                   v-for="room in paginatedArchivedRooms"
-                  :key="`desktop-${getRoomKey(room)}`"
+                  :key="`desktop-${room.code}`"
                   class="transition-colors duration-150 hover:bg-panel-2"
                 >
                   <td class="px-5 py-3">
@@ -842,7 +965,7 @@ onMounted(() => {
                   </td>
 
                   <td class="px-5 py-3 text-muted whitespace-nowrap tabular-nums">
-                    {{ formatDateTime(room) }}
+                    {{ formatDateTime(getRoomDateValue(room)) }}
                   </td>
 
                   <td class="px-5 py-3">
@@ -927,8 +1050,10 @@ onMounted(() => {
 
     <JoinRoomModal
       :open="isJoinOpen"
+      :rejoin-room="roomToRejoin"
       @close="closeJoinModal"
       @joined="enterStudentRoom"
+      @session-unavailable="loadJoinedRooms"
     />
 
     <BaseModal

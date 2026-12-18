@@ -11,13 +11,11 @@ import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import { useRoomQuestions } from '@/composables/useRoomQuestions'
 import { endRoom, getRoomDetails, type RoomDetails } from '@/services/roomService'
-import { useRoomActivityStore } from '@/stores/roomActivity'
 import { useRoomLiveSync } from '@/composables/useRoomLiveSync'
 import { useAuthStore } from '@/stores/auth'
 
 const { code } = defineProps<{ code: string }>()
 const router = useRouter()
-const { recordActivity } = useRoomActivityStore()
 const auth = useAuthStore()
 const room = ref<RoomDetails>()
 const detailsController = new AbortController()
@@ -27,7 +25,6 @@ const ending = ref(false)
 const endError = ref('')
 const leaving = ref(false)
 let disposed = false
-let endRecorded = false
 
 const questions = useRoomQuestions(code)
 const {
@@ -60,14 +57,6 @@ async function returnToMyRooms() {
   }
 }
 
-async function finishSession() {
-  if (!endRecorded) {
-    endRecorded = true
-    recordActivity(code)
-  }
-  await returnToMyRooms()
-}
-
 function showUnavailableRoom() {
   room.value = undefined
   roomError.value = 'This classroom is unavailable in My Rooms.'
@@ -86,7 +75,7 @@ function handleAccessStatus(status: number | null) {
 }
 
 watch(loadStatus, (status) => {
-  if (status === 409 && isCurrentRoom()) void finishSession()
+  if (status === 409 && isCurrentRoom()) void returnToMyRooms()
   else handleAccessStatus(status)
 })
 watch(actionStatus, (status) => {
@@ -105,7 +94,7 @@ async function checkRoom() {
     }
 
     if (details.status !== 'active') {
-      if (details.status === 'ended' && room.value) await finishSession()
+      if (details.status === 'ended' && room.value) await returnToMyRooms()
       else await returnToMyRooms()
       return false
     }
@@ -130,7 +119,7 @@ const {
 } = useRoomLiveSync(code, questions, {
   isCurrentRoom,
   checkRoom,
-  sessionEnded: () => { void finishSession() },
+  sessionEnded: () => { void returnToMyRooms() },
 })
 
 function openEndModal() {
@@ -145,7 +134,7 @@ async function confirmEndSession() {
   endError.value = ''
   try {
     await endRoom(code)
-    await finishSession()
+    await returnToMyRooms()
   } catch {
     if (isCurrentRoom()) endError.value = 'Could not end the session. Please try again.'
   } finally {

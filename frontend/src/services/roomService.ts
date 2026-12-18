@@ -1,14 +1,23 @@
 import { api } from './api'
 
-export type RoomStatus = 'Live' | 'Ready' | 'Ended'
+export type RoomStatus = 'created' | 'active' | 'ended' | 'archived'
 
 export interface Room {
-  id: number
   code: string
   name: string
   subject?: string
   status: RoomStatus
   createdAt: string
+  lastActivityAt: string
+}
+
+export interface JoinedRoom {
+  code: string
+  name: string
+  status: 'active' | 'ended'
+  ownerName: string
+  anonymous: boolean
+  lastJoinedAt: string
 }
 
 export interface CreateRoomPayload {
@@ -35,6 +44,11 @@ export async function getRoomDetails(code: string, signal?: AbortSignal): Promis
 
 export async function getMyRooms(): Promise<Room[]> {
   const { data } = await api.get<Room[]>('/sessions')
+  return data
+}
+
+export async function getJoinedRooms(): Promise<JoinedRoom[]> {
+  const { data } = await api.get<JoinedRoom[]>('/sessions/joined')
   return data
 }
 
