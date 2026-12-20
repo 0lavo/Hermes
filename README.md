@@ -372,6 +372,8 @@ Para consultar a estrutura do frontend, as instruções de configuração e os t
 
 - [Permissões no servidor (US15)](docs/permissoes.md): como validar se um utilizador pode agir numa sala.
 - [Contrato da API (OpenAPI)](docs/openapi.json): especificação gerada pela API (`/openapi/v1.json`).
+- [Divergências As Built](docs/as-built.md): diferenças face ao desenho inicial.
+- [Diagrama de classes](docs/diagramas/classes.md), [diagramas de sequência](docs/diagramas/sequencia.md) e [diagrama de arquitetura](docs/diagramas/arquitetura.md): diagramas As Built em Mermaid.
 
 Para atualizar o contrato OpenAPI, arrancar a API e executar na raiz do repositório:
 
