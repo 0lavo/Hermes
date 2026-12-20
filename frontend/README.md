@@ -293,7 +293,9 @@ Após uma entrada bem-sucedida em **My Rooms**, em **Home** ou na página de ses
 
 A vista do aluno permite submeter dúvidas até 500 caracteres, votar nas pendentes e retirar votos. O estado individual do voto vem em `votedByMe`. As dúvidas que ficam com zero votos são removidas. Mudar de código reinicia o rascunho e as dúvidas.
 
-`GET /api/sessions` lista as salas de que o utilizador é dono. **My Rooms** apresenta três salas inicialmente após aplicar a ordenação e o filtro, com a opção de expandir a lista. A atividade recente de início e encerramento observada pelo frontend fica em memória até recarregar a página. O filtro **Live** exclui salas terminadas.
+`GET /api/sessions` lista as salas de que o utilizador é dono. **My Rooms** ordena-as por `lastActivityAt`, da atividade mais recente para a mais antiga, e apresenta três salas inicialmente após aplicar a ordenação e o filtro, com a opção de expandir a lista. O filtro **Live** exclui salas terminadas.
+
+**Joined Rooms** apresenta as salas onde o utilizador entrou como aluno, obtidas de `GET /api/sessions/joined` e ordenadas por `lastJoinedAt`, da entrada mais recente para a mais antiga. Ambas as listas mantêm a ordenação ao recarregar a página com base nos dados devolvidos pela API.
 
 ## Dashboard do professor
 
@@ -413,7 +415,6 @@ npm run build
 
 - Substituir a página inicial provisória pelo dashboard definitivo.
 - Completar a gestão de salas com as operações de arquivo, restauro e eliminação definitiva, quando os endpoints estiverem disponíveis.
-- Implementar **Joined Rooms** e a ordenação persistente das salas no Sprint 3.
 - Integrar o Logout no menu do dashboard definitivo.
 - Rever a inicialização repetida do Google Identity Services e a configuração das origens autorizadas.
 - Alargar os testes aos formulários de Login/Registo e aos Navigation Guards.

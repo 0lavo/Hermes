@@ -339,7 +339,9 @@ Para consultar a estrutura do frontend, as instruções de configuração e os t
 - Os eventos `QuestionChanged` e `QuestionRemoved` atualizam a lista. Após reconexão, ambas as vistas recuperam o grupo SignalR e consultam os detalhes e as dúvidas. Se a sala tiver sido reaberta, o aluno precisa de entrar explicitamente na nova sessão.
 - **End session** pede confirmação. O encerramento encaminha o professor para **My Rooms** e o aluno para a página de sessão encerrada. O evento `SessionEnded` mantém esse comportamento quando a sessão é encerrada noutra janela.
 
-**Limitações.** **My Rooms** ordena pela atividade recente observada pelo frontend, guardada em memória. A ordem perde-se ao recarregar a página. **Joined Rooms** e a ordenação persistente das salas ficam para o Sprint 3. A página de sessão encerrada apresenta uma mensagem genérica.
+**My Rooms** ordena as salas próprias por `lastActivityAt` e **Joined Rooms** lista as salas onde o utilizador entrou como aluno, ordenadas por `lastJoinedAt`. Ambas as listas apresentam as datas mais recentes primeiro e mantêm a ordenação ao recarregar a página com base nos dados da API.
+
+**Limitações.** A página de sessão encerrada apresenta uma mensagem genérica.
 
 ## Documentação
 
