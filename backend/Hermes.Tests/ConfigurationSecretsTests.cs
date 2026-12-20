@@ -41,4 +41,19 @@ public class ConfigurationSecretsTests
         Assert.DoesNotContain("Password=", connection, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Pwd=", connection, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData("appsettings.json")]
+    [InlineData("appsettings.Development.json")]
+    public void SegredosDeOtpEEmail_NaoEstaoNosAppsettings(string fileName)
+    {
+        var settings = LoadSettings(fileName);
+
+        Assert.True(
+            string.IsNullOrWhiteSpace(settings["Otp:HmacKey"]),
+            $"{fileName} não pode conter Otp:HmacKey. Definir com `dotnet user-secrets set \"Otp:HmacKey\" ...` ou Otp__HmacKey.");
+        Assert.True(
+            string.IsNullOrWhiteSpace(settings["Email:Resend:ApiKey"]),
+            $"{fileName} não pode conter Email:Resend:ApiKey. Definir com Email__Resend__ApiKey.");
+    }
 }

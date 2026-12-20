@@ -12,8 +12,17 @@ public class User
     // Identificador da conta Google ("sub"); nulo se não usar Google.
     public string? GoogleSubject { get; set; }
 
+    // Nulo enquanto uma conta local não confirma o e-mail. Contas Google ficam confirmadas
+    // apenas quando o token validado traz EmailVerified = true.
+    public DateTime? EmailConfirmedAt { get; set; }
+
+    // Instante (UTC) a partir do qual os JWT emitidos antes deixam de ser aceites (após reset).
+    // A comparação com o claim iat é feita ao segundo (ver TokenRevocationService).
+    public DateTime? TokensValidAfterUtc { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public List<Room> OwnedRooms { get; set; } = new();
     public List<Participant> Participations { get; set; } = new();
+    public List<OneTimeCode> OneTimeCodes { get; set; } = new();
 }

@@ -27,6 +27,67 @@ public class ProductionConfigTests : IClassFixture<HermesApiFactory>
         Assert.Contains("Cors:AllowedOrigins", error.Message);
     }
 
+    [Fact]
+    public void Producao_SemConfiguracaoDeEmail_NaoArranca()
+    {
+        using var production = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ConnectionStrings:Default", "Server=localhost;Database=hermes-nao-usada");
+            builder.UseSetting("Cors:AllowedOrigins:0", "https://hermes.exemplo.pt");
+        });
+
+        var error = Assert.Throws<InvalidOperationException>(() => production.CreateClient());
+        Assert.Contains("Email:Provider", error.Message);
+    }
+
+    [Fact]
+    public void Producao_ComConsoleEmail_NaoArranca()
+    {
+        using var production = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ConnectionStrings:Default", "Server=localhost;Database=hermes-nao-usada");
+            builder.UseSetting("Cors:AllowedOrigins:0", "https://hermes.exemplo.pt");
+            builder.UseSetting("Email:Provider", "Console");
+        });
+
+        var error = Assert.Throws<InvalidOperationException>(() => production.CreateClient());
+        Assert.Contains("Resend", error.Message);
+    }
+
+    [Fact]
+    public void Producao_ResendSemCredenciais_NaoArranca()
+    {
+        using var production = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ConnectionStrings:Default", "Server=localhost;Database=hermes-nao-usada");
+            builder.UseSetting("Cors:AllowedOrigins:0", "https://hermes.exemplo.pt");
+            builder.UseSetting("Email:Provider", "Resend");
+            builder.UseSetting("Email:From", "Hermes <no-reply@hermes.pt>");
+        });
+
+        var error = Assert.Throws<InvalidOperationException>(() => production.CreateClient());
+        Assert.Contains("Email:Resend:ApiKey", error.Message);
+    }
+
+    [Fact]
+    public void Producao_ResendSemRemetente_NaoArranca()
+    {
+        using var production = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ConnectionStrings:Default", "Server=localhost;Database=hermes-nao-usada");
+            builder.UseSetting("Cors:AllowedOrigins:0", "https://hermes.exemplo.pt");
+            builder.UseSetting("Email:Provider", "Resend");
+            builder.UseSetting("Email:Resend:ApiKey", "re_chave-teste");
+        });
+
+        var error = Assert.Throws<InvalidOperationException>(() => production.CreateClient());
+        Assert.Contains("Email:From", error.Message);
+    }
+
     [Theory]
     [InlineData("https://hermes.exemplo.pt", true)]
     [InlineData("https://outro-site.pt", false)]

@@ -12,10 +12,37 @@ namespace Hermes.Api.Hubs;
 public class RoomHub : Hub
 {
     private readonly IRoomAccessService _access;
+    private readonly RevokedTokenNotifier _revokedTokens;
 
-    public RoomHub(IRoomAccessService access)
+    public RoomHub(IRoomAccessService access, RevokedTokenNotifier revokedTokens)
     {
         _access = access;
+        _revokedTokens = revokedTokens;
+    }
+
+    // Depois da validação inicial do RevokedTokenHubFilter, subscreve o evento de revogação:
+    // um reset de password fecha imediatamente esta ligação (kick em processo).
+    // Captura-se o HubCallerContext: o Hub é recriado em cada invocação, por isso o kick não
+    // pode ler this.Context mais tarde. A subscrição fica no singleton por connectionId.
+    public override Task OnConnectedAsync()
+    {
+        if (Context.User?.GetUserId() is int userId)
+        {
+            var connection = Context;
+            _revokedTokens.Subscribe(userId, connection.ConnectionId, connection.Abort);
+        }
+
+        return base.OnConnectedAsync();
+    }
+
+    public override async Task OnDisconnectedAsync(Exception? exception)
+    {
+        if (Context.User?.GetUserId() is int userId)
+        {
+            _revokedTokens.Unsubscribe(userId, Context.ConnectionId);
+        }
+
+        await base.OnDisconnectedAsync(exception);
     }
 
     // O cliente chama isto ao ligar e sempre que reconecta: os grupos perdem-se quando a ligação cai.

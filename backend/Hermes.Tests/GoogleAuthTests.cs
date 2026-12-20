@@ -56,6 +56,36 @@ public class GoogleAuthTests : IClassFixture<HermesApiFactory>
         var user = await db.Users.SingleAsync(u => u.Email == info.Email);
         Assert.Equal(info.Subject, user.GoogleSubject);
         Assert.Null(user.PasswordHash);
+        // Só fica confirmada porque o token validado trouxe EmailVerified = true.
+        Assert.NotNull(user.EmailConfirmedAt);
+    }
+
+    [Fact]
+    public async Task Google_ContaAntigaSemEmailConfirmado_FicaConfirmadaNoLoginVerificado()
+    {
+        var client = _factory.CreateClient();
+        var (token, info) = NewGoogleToken();
+        int userId;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HermesDbContext>();
+            var user = new Hermes.Api.Entities.User
+            {
+                Name = "Conta antiga",
+                Email = info.Email,
+                GoogleSubject = info.Subject
+            };
+            db.Users.Add(user);
+            await db.SaveChangesAsync();
+            userId = user.Id;
+        }
+
+        var response = await GoogleLoginAsync(client, token);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var verify = _factory.Services.CreateScope();
+        var verifyDb = verify.ServiceProvider.GetRequiredService<HermesDbContext>();
+        Assert.NotNull((await verifyDb.Users.FindAsync(userId))!.EmailConfirmedAt);
     }
 
     [Fact]

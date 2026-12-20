@@ -17,19 +17,28 @@ public class AuthController : ControllerBase
     private readonly IJwtTokenService _tokens;
     private readonly IGoogleTokenValidator _google;
     private readonly FailedLoginTracker _failedLogins;
+    private readonly IOtpDelivery _delivery;
+    private readonly TimeProvider _time;
 
     public AuthController(
-        HermesDbContext db, IJwtTokenService tokens, IGoogleTokenValidator google, FailedLoginTracker failedLogins)
+        HermesDbContext db,
+        IJwtTokenService tokens,
+        IGoogleTokenValidator google,
+        FailedLoginTracker failedLogins,
+        IOtpDelivery delivery,
+        TimeProvider time)
     {
         _db = db;
         _tokens = tokens;
         _google = google;
         _failedLogins = failedLogins;
+        _delivery = delivery;
+        _time = time;
     }
 
     [HttpPost("register")]
     [EnableRateLimiting(AuthRateLimiting.RegisterPolicy)]
-    [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
@@ -42,6 +51,7 @@ public class AuthController : ControllerBase
             return Conflict(new ErrorResponse("Este e-mail já está registado."));
         }
 
+        // Conta local nasce por confirmar e sem sessão: só entra depois de confirmar o e-mail.
         var user = new User
         {
             Name = request.Name.Trim(),
@@ -60,7 +70,12 @@ public class AuthController : ControllerBase
             return Conflict(new ErrorResponse("Este e-mail já está registado."));
         }
 
-        return StatusCode(StatusCodes.Status201Created, ToResponse(user));
+        // Uma falha no envio não desfaz a conta: o utilizador pode pedir/reenviar o código.
+        await _delivery.IssueAndSendAsync(
+            user.Id, user.Email, OtpPurpose.EmailConfirmation, HttpContext.RequestAborted);
+
+        return StatusCode(StatusCodes.Status201Created,
+            new MessageResponse("Conta criada. Confirma o teu e-mail para entrares."));
     }
 
     [HttpPost("login")]
@@ -68,6 +83,7 @@ public class AuthController : ControllerBase
     [ProducesResponseType(typeof(AuthResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
     // 429 também vem do bloqueio por tentativas falhadas nesta conta e IP, não só do limite geral.
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Login(LoginRequest request)
@@ -100,7 +116,15 @@ public class AuthController : ControllerBase
         {
             // Quem sabe a password é o dono da conta: as falhas anteriores deixam de contar.
             _failedLogins.Reset(key);
-            return Ok(ToResponse(user!));
+
+            // Contas locais só têm acesso normal depois de confirmar o e-mail.
+            if (user!.EmailConfirmedAt is null)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden,
+                    new ErrorResponse("Confirma o teu e-mail antes de entrar."));
+            }
+
+            return Ok(ToResponse(user));
         }
 
         // Só as falhas chegam aqui: a tentativa já foi contabilizada na admissão e uma password
@@ -135,6 +159,14 @@ public class AuthController : ControllerBase
         var user = await _db.Users.FirstOrDefaultAsync(u => u.GoogleSubject == info.Subject);
         if (user is not null)
         {
+            // Só fica confirmada com o token validado a comprovar EmailVerified (já garantido acima).
+            // Cobre contas Google antigas sem EmailConfirmedAt preenchido.
+            if (user.EmailConfirmedAt is null)
+            {
+                user.EmailConfirmedAt = _time.GetUtcNow().UtcDateTime;
+                await _db.SaveChangesAsync();
+            }
+
             return Ok(ToResponse(user));
         }
 
@@ -149,7 +181,9 @@ public class AuthController : ControllerBase
             {
                 Name = name.Length > 100 ? name[..100] : name,
                 Email = email,
-                GoogleSubject = info.Subject
+                GoogleSubject = info.Subject,
+                // Token Google validado com EmailVerified = true: conta já confirmada.
+                EmailConfirmedAt = _time.GetUtcNow().UtcDateTime
             };
 
             _db.Users.Add(user);

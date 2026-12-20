@@ -93,12 +93,8 @@ public class RoomHubTests : IClassFixture<HermesApiFactory>
 
     private async Task<(HttpClient Client, string Token)> NewUserAsync()
     {
-        var client = _factory.CreateClient();
-        var register = await client.PostAsJsonAsync("/api/auth/register",
-            new { name = "Teste", email = $"{Guid.NewGuid():N}@hermes.pt", password = "Hermes2026" });
-        var auth = await register.Content.ReadFromJsonAsync<AuthResponse>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth!.Token);
-        return (client, auth.Token);
+        var (client, token, _, _) = await _factory.CreateConfirmedUserAsync();
+        return (client, token);
     }
 
     private static async Task<RoomDto> CreateActiveRoomAsync(HttpClient owner)

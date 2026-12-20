@@ -11,7 +11,11 @@ public class BearerSecurityTransformer : IOpenApiDocumentTransformer
     {
         "/api/auth/register",
         "/api/auth/login",
-        "/api/auth/google"
+        "/api/auth/google",
+        "/api/auth/email/request",
+        "/api/auth/email/confirm",
+        "/api/auth/password/request",
+        "/api/auth/password/reset"
     };
 
     public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)

@@ -22,6 +22,52 @@ namespace Hermes.Api.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Hermes.Api.Entities.OneTimeCode", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("char(64)")
+                        .IsFixedLength();
+
+                    b.Property<DateTime?>("ConsumedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("UserId", "Purpose")
+                        .IsUnique()
+                        .HasFilter("[ConsumedAt] IS NULL");
+
+                    b.ToTable("OneTimeCodes");
+                });
+
             modelBuilder.Entity("Hermes.Api.Entities.Participant", b =>
                 {
                     b.Property<int>("Id")
@@ -175,6 +221,9 @@ namespace Hermes.Api.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<DateTime?>("EmailConfirmedAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("GoogleSubject")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
@@ -187,6 +236,9 @@ namespace Hermes.Api.Migrations
                     b.Property<string>("PasswordHash")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("TokensValidAfterUtc")
+                        .HasColumnType("datetime2");
 
                     b.HasKey("Id");
 
@@ -216,6 +268,17 @@ namespace Hermes.Api.Migrations
                     b.HasIndex("ParticipantId");
 
                     b.ToTable("Votes");
+                });
+
+            modelBuilder.Entity("Hermes.Api.Entities.OneTimeCode", b =>
+                {
+                    b.HasOne("Hermes.Api.Entities.User", "User")
+                        .WithMany("OneTimeCodes")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("Hermes.Api.Entities.Participant", b =>
@@ -323,6 +386,8 @@ namespace Hermes.Api.Migrations
 
             modelBuilder.Entity("Hermes.Api.Entities.User", b =>
                 {
+                    b.Navigation("OneTimeCodes");
+
                     b.Navigation("OwnedRooms");
 
                     b.Navigation("Participations");
