@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 
@@ -7,20 +7,24 @@ import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { getRateLimitInfo } from '@/services/api'
-import { joinRoom } from '@/services/roomService'
+import { joinRoom, type JoinedRoom } from '@/services/roomService'
 import { useAuthStore } from '@/stores/auth'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean
   roomCode?: string
   currentAnonymous?: boolean | null
+  rejoinRoom?: Pick<JoinedRoom, 'code' | 'name' | 'anonymous'>
   blocked?: boolean
-}>()
+}>(), {
+  currentAnonymous: null,
+})
 
 const emit = defineEmits<{
   (e: 'close'): void
   (e: 'submitting', value: boolean): void
   (e: 'joined', data: { code: string; anonymous: boolean }): void
+  (e: 'session-unavailable'): void
 }>()
 
 const router = useRouter()
@@ -32,18 +36,25 @@ const isSubmitting = ref(false)
 const codeError = ref('')
 const choiceError = ref('')
 const serverError = ref('')
+const isRejoinUnavailable = ref(false)
+const isChangingIdentity = computed(() => Boolean(props.roomCode) && !props.rejoinRoom)
+const isUnchangedIdentity = computed(
+  () => isChangingIdentity.value && anonymous.value === props.currentAnonymous,
+)
 
 watch(
   () => props.open,
   (open) => {
     if (open) {
       code.value = ''
-      anonymous.value = props.currentAnonymous ?? null
+      anonymous.value = props.rejoinRoom?.anonymous ?? props.currentAnonymous ?? null
       codeError.value = ''
       choiceError.value = ''
       serverError.value = ''
+      isRejoinUnavailable.value = false
     }
   },
+  { immediate: true },
 )
 
 function handleClose() {
@@ -51,15 +62,15 @@ function handleClose() {
 }
 
 async function handleSubmit() {
-  if (isSubmitting.value || props.blocked) return
+  if (isSubmitting.value || props.blocked || isRejoinUnavailable.value) return
 
   codeError.value = ''
   choiceError.value = ''
   serverError.value = ''
 
-  const normalizedCode = props.roomCode ?? code.value.trim()
+  const normalizedCode = props.rejoinRoom?.code ?? props.roomCode ?? code.value.trim()
   const selectedAnonymous = anonymous.value
-  if (props.roomCode && selectedAnonymous === props.currentAnonymous) return
+  if (isUnchangedIdentity.value) return
 
   if (!/^[1-9][0-9]{5}$/.test(normalizedCode)) {
     codeError.value = 'Introduz um código válido de 6 dígitos.'
@@ -104,6 +115,8 @@ async function handleSubmit() {
         break
       case 409:
         serverError.value = 'Esta sala não tem uma sessão ativa.'
+        isRejoinUnavailable.value = Boolean(props.rejoinRoom)
+        emit('session-unavailable')
         break
       case 429: {
         const rateLimit = getRateLimitInfo(error)
@@ -113,7 +126,7 @@ async function handleSubmit() {
         break
       }
       default:
-        serverError.value = props.roomCode
+        serverError.value = isChangingIdentity.value
           ? 'Não foi possível alterar a identidade. Tenta novamente.'
           : 'Não foi possível entrar na sala. Tenta novamente.'
     }
@@ -127,18 +140,21 @@ async function handleSubmit() {
 <template>
   <BaseModal
     :open="open"
-    :title="roomCode ? 'Alterar identidade' : 'Entrar numa sala'"
+    :title="rejoinRoom ? 'Voltar a entrar na sala' : isChangingIdentity ? 'Alterar identidade' : 'Entrar numa sala'"
     :close-on-backdrop="!isSubmitting"
     :close-on-escape="!isSubmitting"
     @close="handleClose"
   >
     <form class="flex flex-col gap-6" @submit.prevent="handleSubmit">
-      <p v-if="!roomCode" class="text-sm text-graphite">
+      <p v-if="rejoinRoom" class="text-sm text-graphite">
+        Confirma como queres voltar a entrar em <strong class="text-ink">{{ rejoinRoom.name }}</strong>.
+      </p>
+      <p v-else-if="!roomCode" class="text-sm text-graphite">
         Introduz o código de 6 dígitos fornecido pelo professor.
       </p>
 
       <BaseInput
-        v-if="!roomCode"
+        v-if="!roomCode && !rejoinRoom"
         id="join-room-code"
         v-model="code"
         label="Código da sala"
@@ -202,7 +218,7 @@ async function handleSubmit() {
 
       <p class="text-xs text-muted">
         {{
-          roomCode
+          isChangingIdentity
             ? 'A alteração aplica-se às próximas dúvidas.'
             : 'Podes alterar esta escolha voltando a entrar na sala.'
         }}
@@ -223,9 +239,9 @@ async function handleSubmit() {
 
         <BaseButton
           type="submit"
-          :disabled="isSubmitting || blocked || (Boolean(roomCode) && anonymous === currentAnonymous)"
+          :disabled="isSubmitting || blocked || isUnchangedIdentity || isRejoinUnavailable"
         >
-          <template v-if="roomCode">{{ isSubmitting ? 'A guardar...' : 'Guardar' }}</template>
+          <template v-if="isChangingIdentity">{{ isSubmitting ? 'A guardar...' : 'Guardar' }}</template>
           <template v-else>{{ isSubmitting ? 'A entrar...' : 'Entrar na sala' }}</template>
         </BaseButton>
       </div>
