@@ -62,6 +62,8 @@ Hermes/
    ```bash
    dotnet user-secrets set "ConnectionStrings:Default" "Server=127.0.0.1,1433;Database=Hermes;User Id=sa;Password=<password do .env>;TrustServerCertificate=True" --project backend/Hermes.Api
    dotnet user-secrets set "Jwt:Key" "$(openssl rand -base64 48)" --project backend/Hermes.Api
+   dotnet user-secrets set "Otp:HmacKey" "$(openssl rand -base64 48)" --project backend/Hermes.Api
+   dotnet user-secrets set "Email:Provider" "Console" --project backend/Hermes.Api
    ```
 
    No Windows o `openssl` pode não estar instalado. Em Git Bash já vem incluído; em PowerShell, gerar a chave com o .NET:
@@ -72,7 +74,7 @@ Hermes/
    dotnet user-secrets set "Jwt:Key" ([Convert]::ToBase64String($key)) --project backend/Hermes.Api
    ```
 
-   Os valores ficam em `~/.microsoft/usersecrets/`, fora do repositório; o `appsettings.Development.json` não guarda segredos e a API não arranca sem eles. A chave JWT é gerada por cada developer: nunca reutilizar uma chave que já tenha estado no Git. Para outra configuração de base de dados existe também a variável de ambiente `ConnectionStrings__Default`.
+   Os valores ficam em `~/.microsoft/usersecrets/`, fora do repositório; o `appsettings.Development.json` não guarda segredos e a API não arranca sem eles. A chave JWT e a chave HMAC dos códigos OTP são geradas por cada developer: nunca reutilizar uma chave que já tenha estado no Git. Para outra configuração de base de dados existe também a variável de ambiente `ConnectionStrings__Default`. `Otp:HmacKey` tem de ter no mínimo 32 caracteres; `Email:Provider=Console` ativa explicitamente o remetente de consola (só em Development/demo local; imprime o código OTP na consola, sem serviço de e-mail externo). Para usar envio real em desenvolvimento, definir `Email:Provider=Resend`, `Email:Resend:ApiKey` e `Email:From` nos user secrets.
 
 4. Instalar as ferramentas do projeto e criar as tabelas:
 
@@ -134,7 +136,9 @@ Regras:
 - Se houver conflito no `HermesDbContextModelSnapshot.cs`: remover a própria migração com `dotnet ef migrations remove --project Hermes.Api`, fazer `git pull` e criá-la novamente.
 - Fazer commit da migração juntamente com o código que a necessita.
 
-Migração mais recente: `ArquivoDeSalas` (T48), que acrescenta `Rooms.ArchivedAt` (`datetime2 NULL`; `null` = sala não arquivada). Não mexe em dados existentes: quem já tem a base de dados local só precisa de correr `dotnet ef database update --project Hermes.Api`.
+Migrações anteriores: `ArquivoDeSalas` (T48) acrescenta `Rooms.ArchivedAt`.
+
+Migração mais recente: `OtpRecuperacaoEmail` (T50, issue #80), que acrescenta `Users.EmailConfirmedAt` e `Users.TokensValidAfterUtc` (`datetime2 NULL`) e a tabela `OneTimeCodes` (códigos OTP com hash HMAC-SHA256, finalidade, expiração, tentativas e consumo; índice único filtrado `(UserId, Purpose) WHERE [ConsumedAt] IS NULL`; FK para `Users` com `ON DELETE CASCADE`). **Dados existentes:** as contas Google (`GoogleSubject` preenchido e sem `PasswordHash`) ficam com `EmailConfirmedAt = CreatedAt`, porque só foram criadas com o token validado a comprovar `EmailVerified = true`. As contas locais antigas ficam com `EmailConfirmedAt = NULL` e têm de confirmar o e-mail no próximo login (não são marcadas como verificadas sem prova). Quem já tem a base de dados local só precisa de correr `dotnet ef database update --project Hermes.Api`.
 
 ## Autenticação (API)
 
@@ -142,17 +146,32 @@ Não há perfil Professor/Aluno: qualquer utilizador autenticado pode criar sala
 
 | Método | Caminho | Descrição | Respostas |
 |---|---|---|---|
-| POST | `/api/auth/register` | Registo com nome, email e password (mínimo 8 caracteres) | 201, 400, 409, 429 |
-| POST | `/api/auth/login` | Login com email e password | 200, 401, 429 |
-| POST | `/api/auth/google` | Login com Google (`{ "idToken": "..." }`) | 200, 201, 400, 401, 409, 429 |
+| POST | `/api/auth/register` | Registo com nome, email e password (mínimo 8 caracteres). Cria a conta por confirmar e envia código OTP de confirmação; não devolve token | 201, 400, 409, 429 |
+| POST | `/api/auth/login` | Login com email e password. Conta local sem e-mail confirmado devolve 403 | 200, 401, 403, 429 |
+| POST | `/api/auth/google` | Login com Google (`{ "idToken": "..." }`). Só fica confirmada com `EmailVerified` do token; conflito com conta local continua 409 | 200, 201, 400, 401, 409, 429 |
 | GET | `/api/auth/me` | Obtém os dados do utilizador autenticado | 200, 401 |
 | POST | `/api/auth/logout` | Termina a sessão do lado do cliente; exige token | 204, 401 |
+| POST | `/api/auth/email/request` | Pede/reenvia código OTP de confirmação de e-mail (`{ email }`); resposta genérica 202, sem sessão | 202, 400, 429 |
+| POST | `/api/auth/email/confirm` | Confirma o e-mail com `{ email, code }`; consome o código e não devolve token | 200, 400, 429 |
+| POST | `/api/auth/password/request` | Pede código OTP de recuperação de palavra-passe (`{ email }`); resposta genérica 202 | 202, 400, 429 |
+| POST | `/api/auth/password/reset` | Conclui o reset com `{ email, code, newPassword }`; não autentica, não confirma o e-mail e revoga JWT anteriores | 200, 400, 429 |
 
-As respostas de sucesso do Login e Registo trazem `{ user, token }`. O JWT segue nos pedidos seguintes no cabeçalho `Authorization: Bearer <token>` e dura 8 horas.
+As respostas de sucesso do Login e do login Google trazem `{ user, token }`. O Registo responde `{ "message": "..." }` sem token: as contas locais só obtêm acesso normal depois de confirmar o e-mail (o login com a password correta devolve `403` até lá). O JWT segue nos pedidos seguintes no cabeçalho `Authorization: Bearer <token>` e dura 8 horas.
 
 O endpoint `/api/auth/me` permite ao frontend validar o JWT e recuperar os dados do utilizador.
 
 O Logout atual limpa a sessão no cliente, mas não revoga o JWT no servidor.
+
+### Confirmação de e-mail, recuperação de palavra-passe e códigos OTP (issue #80)
+
+- **Código:** 6 dígitos gerados com `RandomNumberGenerator.GetInt32` (uniforme, inclui zeros à esquerda), validade de 10 minutos, máximo de 5 tentativas por código e utilização única. Na BD guarda-se apenas `HMAC-SHA256(chave, userId:finalidade:código)` em hex; o código em claro nunca é gravado nem registado em produção. A comparação é feita em tempo constante (`CryptographicOperations.FixedTimeEquals`). A chave vem de `Otp:HmacKey` (user secrets) / `Otp__HmacKey` (produção), mínimo 32 caracteres.
+- **Finalidades separadas:** `EmailConfirmation` e `PasswordReset`. Um código de uma finalidade não serve na outra. Reenviar um código invalida o anterior; o consumo e a invalidação usam transações e updates condicionais no SQL Server (no InMemory as mesmas regras com o change tracker).
+- **Pedidos de código.** `email/request` e `password/request` devolvem o mesmo `202` para contas elegíveis, inexistentes e inelegíveis. Uma fila em memória, com capacidade para 256 pedidos, executa a pesquisa da conta, a emissão e o envio depois da admissão HTTP. O `202` indica aceitação do pedido, sem garantia de entrega. Se a fila estiver cheia, a API devolve `429` com `Retry-After`. Um reinício descarta os pedidos que ainda estiverem em fila. Código errado, conta inexistente, expiração e tentativas esgotadas devolvem o mesmo `400` com `"Código inválido ou expirado."`.
+- **Limites de OTP.** O middleware permite por IP 120 pedidos de emissão e 180 de verificação por 300 s. O `OtpAbuseLimiter` permite por 900 s até 5 emissões por e-mail e 120 por IP, incluindo o código inicial do registo, com 60 s entre emissões para o mesmo e-mail. A verificação admite 10 tentativas por e-mail e 180 por IP nessa janela, mesmo com reenvios. Exceder o limite do IP devolve `429` com `Retry-After`. Exceder o limite de emissão de um e-mail mantém o `202` genérico e suprime o envio. Uma turma de 60 alunos pode pedir e reenviar um código por aluno e fazer três verificações por aluno a partir do mesmo IP.
+- **Contas Google vs locais:** contas Google ficam confirmadas só quando o token validado comprova `EmailVerified` (`EmailVerified = false` → 401). O conflito e-mail já registado por password continua `409`, sem associação automática. Contas exclusivamente Google nunca pedem/concluem reset por password nem ganham `PasswordHash`. O reset não confirma o e-mail implicitamente.
+- **Revogação de JWT após reset.** A transação consome o código de recuperação, atualiza a palavra-passe e avança a versão das credenciais em `User.TokensValidAfterUtc`. REST, o handshake e cada invocação SignalR exigem uma conta confirmada e o claim `password_version` correspondente à versão atual na base de dados. A versão avança mesmo com dois resets no mesmo instante. Após o commit, a instância que processou o reset fecha as ligações SignalR de versões anteriores. Uma ligação aberta noutra instância é recusada na próxima invocação, mas o fecho imediato de ligações passivas exige revogação distribuída. A atualização obriga quem tem um JWT anterior à introdução do claim a iniciar sessão novamente.
+- **Envio de e-mail:** `IEmailSender` tem duas implementações. `ConsoleEmailSender` só é registado em Development com ativação explícita (`Email:Provider=Console`) e nunca em produção. `ResendEmailSender` usa `IHttpClientFactory` (cliente `resend`, timeout explícito `Email:Resend:TimeoutSeconds`, default 10 s) e a API Resend (`Email:Resend:BaseUrl`, default `https://api.resend.com`). Em falhas de envio, o erro é registado em log só com a finalidade, e-mail mascarado (`a***@dominio`) e estado/tipo de erro — nunca o código OTP, o e-mail completo ou chaves — e a resposta HTTP mantém-se genérica (`202`/`201`). Os testes usam um remetente simulado.
+- **Configuração de produção:** `Email:Provider` tem de ser `Resend`, com `Email:Resend:ApiKey` e `Email:From` (remetente verificado no domínio do Resend) válidos; caso contrário a API não arranca (sem fallback para consola). O envio real depende dessa configuração e do domínio verificado.
 
 **Limite de tentativas:** os três endpoints de autenticação usam as políticas de rate limiting nativas do ASP.NET Core, uma partição por IP do cliente e limite por endpoint: `auth-login` 120 pedidos por 60 s, `auth-register` 120 por 300 s e `auth-google` 150 por 60 s — o suficiente para uma turma inteira (50+ alunos) a entrar em simultâneo pelo mesmo IP público da escola. Acima do limite a resposta é `429 Too Many Requests` com `{ "message": "..." }` e o cabeçalho `Retry-After`. Esgotar o limite de um endpoint não afeta os outros (nem `/api/auth/me`). Os valores estão na secção `RateLimiting` do `appsettings.json`.
 
@@ -173,18 +192,24 @@ Configuração (`backend/Hermes.Api`):
 
 ## Produção
 
-Fora de Development, a API lê a configuração das variáveis de ambiente. Sem as três primeiras, não arranca.
+Fora de Development, a API lê a configuração das variáveis de ambiente. Sem as primeiras (incluindo `Otp__HmacKey` e a configuração válida do Resend), não arranca.
 
 | Variável | Para quê |
 |---|---|
 | `ConnectionStrings__Default` | Ligação ao SQL Server, com a password. Nunca nos appsettings |
 | `Jwt__Key` | Chave que assina os tokens (mínimo 32 caracteres) |
 | `Cors__AllowedOrigins__0` | URL do frontend, sem `/` no fim (ex.: `https://hermes.exemplo.pt`). Se houver mais: `__1`, `__2`… |
+| `Otp__HmacKey` | Chave HMAC-SHA256 dos códigos OTP (mínimo 32 caracteres). Nunca nos appsettings |
+| `Email__Provider` | Em produção tem de ser `Resend` (a consola é recusada) |
+| `Email__From` | Remetente verificado no Resend (ex.: `Hermes <no-reply@hermes.exemplo.pt>`) |
+| `Email__Resend__ApiKey` | Chave da API Resend. Nunca nos appsettings |
+| `Email__Resend__BaseUrl` | URL HTTPS opcional, por defeito `https://api.resend.com` |
+| `Email__Resend__TimeoutSeconds` | Opcional; timeout do cliente HTTP Resend (por defeito 10 s) |
 | `AllowedHosts` | Domínios aceites para a API (ex.: `api.hermes.exemplo.pt`). Por defeito, `*` |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` se a API estiver atrás de um proxy reverso (nginx, Azure, Render…). A API passa a ler o IP real do `X-Forwarded-For` (usado pelo rate limit) e o `https` do `X-Forwarded-Proto`. ⚠ Só se a API não for acessível diretamente, sem passar pelo proxy. Se for, qualquer cliente pode falsificar o IP e fugir ao rate limit |
 
 - **HTTPS:** fora de Development, a API redireciona HTTP para HTTPS e envia o cabeçalho HSTS.
-- **Logs:** em `Information`, com o ASP.NET Core e o EF Core em `Warning` (o SQL não fica nos logs). O código da API não escreve tokens nem passwords nos logs.
+- **Logs:** em `Information`, com o ASP.NET Core e o EF Core em `Warning` (o SQL não fica nos logs). O código da API não escreve tokens, passwords, códigos OTP, e-mails completos nem segredos nos logs; em falhas de envio regista apenas finalidade, e-mail mascarado e estado/tipo de erro.
 - **Runtime:** .NET 10.0.16 ou mais recente (CVE-2026-128145).
 
 ## Testes
@@ -196,7 +221,7 @@ cd backend
 dotnet test
 ```
 
-Os testes de integração usam uma base de dados em memória e uma Google simulada, pelo que não precisam do Docker nem de internet. Os testes marcados com `Category=SqlServer` correm contra o SQL Server real e ficam em `skip` enquanto a variável `HERMES_TESTS_SQLSERVER` não existir.
+Os testes de integração usam uma base de dados em memória, uma Google simulada e um remetente de e-mail simulado (`FakeEmailSender`, que guarda os códigos OTP), pelo que não precisam do Docker nem de internet. Os testes marcados com `Category=SqlServer` correm contra o SQL Server real e ficam em `skip` enquanto a variável `HERMES_TESTS_SQLSERVER` não existir; incluem os fluxos OTP, migração de dados e corridas (consumo/reenvio concorrentes, tentativas em paralelo, reset e revogação de JWT).
 
 ### Testes de integração com SQL Server real
 
@@ -298,7 +323,7 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 - **Anonimato:** alunos e professor veem o nome dos autores visíveis. O servidor devolve `author: null` para dúvidas anónimas em todos os clientes. A escolha fica registada no momento da submissão.
 - **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}` (se vier `ended`, a sala encerrou durante a quebra) e o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
 - **Limite do `JoinRoom` (T04):** a partir da 31.ª chamada num minuto, o `JoinRoom` dá `HubException` ("Demasiadas tentativas...") até a janela abrir de novo; a ligação não cai. A reconexão normal (um `JoinRoom` por reconexão) fica muito abaixo do limite.
-- **Grupos por sessão (SEC-07):** o grupo é a sessão e não a sala. Se a sala for encerrada e reaberta, uma ligação que entrou na sessão antiga não recebe os eventos da nova. Para os receber, o cliente tem de chamar o `JoinRoom` outra vez (e o aluno tem de fazer antes o `join` na sessão nova).
+- **Revogação de token (issue #80):** depois de um reset de palavra-passe, o JWT antigo é recusado no handshake do hub (`OnTokenValidated`) e em cada invocação (`RevokedTokenHubFilter`); as ligações abertas desse utilizador são fechadas pelo kick em processo após o commit.
 - Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 - **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
 

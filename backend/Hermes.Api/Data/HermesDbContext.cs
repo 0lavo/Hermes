@@ -14,6 +14,7 @@ public class HermesDbContext : DbContext
     public DbSet<Participant> Participants => Set<Participant>();
     public DbSet<Question> Questions => Set<Question>();
     public DbSet<Vote> Votes => Set<Vote>();
+    public DbSet<OneTimeCode> OneTimeCodes => Set<OneTimeCode>();
 
     // O SQL Server (datetime2) não guarda o fuso: sem isto, as datas lidas vêm com Kind = Unspecified
     // e o JSON sai sem "Z", e o browser lê-as como hora local. Gravamos sempre em UTC, por isso lemos como UTC.
@@ -32,6 +33,20 @@ public class HermesDbContext : DbContext
             e.Property(u => u.GoogleSubject).HasMaxLength(100);
             e.HasIndex(u => u.Email).IsUnique();
             e.HasIndex(u => u.GoogleSubject).IsUnique();
+        });
+
+        modelBuilder.Entity<OneTimeCode>(e =>
+        {
+            e.Property(c => c.Purpose).HasConversion<string>().HasMaxLength(20);
+            e.Property(c => c.CodeHash).HasMaxLength(64).IsFixedLength().IsUnicode(false).IsRequired();
+
+            // No máximo um código ativo por utilizador e finalidade: garante na BD que um reenvio
+            // invalida sempre o anterior, mesmo com pedidos em paralelo.
+            e.HasIndex(c => new { c.UserId, c.Purpose }).IsUnique().HasFilter("[ConsumedAt] IS NULL");
+            e.HasIndex(c => c.ExpiresAt);
+
+            e.HasOne(c => c.User).WithMany(u => u.OneTimeCodes)
+                .HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<Room>(e =>

@@ -25,10 +25,10 @@ public class SqlServerSchemaTests : IClassFixture<SqlServerHermesApiFactory>
 
         var tables = await db.Database
             .SqlQueryRaw<string>(
-                "SELECT name AS Value FROM sys.tables WHERE name IN ('Users','Rooms','Sessions','Participants','Questions','Votes')")
+                "SELECT name AS Value FROM sys.tables WHERE name IN ('Users','Rooms','Sessions','Participants','Questions','Votes','OneTimeCodes')")
             .ToListAsync();
 
-        Assert.Equal(6, tables.Count);
+        Assert.Equal(7, tables.Count);
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 

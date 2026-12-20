@@ -9,14 +9,10 @@ namespace Hermes.Tests;
 // Atalhos para os testes de integração: utilizadores autenticados, salas e dúvidas.
 public static class TestHelpers
 {
-    // Regista um utilizador novo e devolve um cliente já autenticado com o token dele.
+    // Cria um utilizador já confirmado e devolve um cliente autenticado (login normal).
     public static async Task<HttpClient> NewUserClientAsync(this HermesApiFactory factory, string name = "Teste")
     {
-        var client = factory.CreateClient();
-        var register = await client.PostAsJsonAsync("/api/auth/register",
-            new { name, email = $"{Guid.NewGuid():N}@hermes.pt", password = "Hermes2026" });
-        var auth = await register.Content.ReadFromJsonAsync<AuthResponse>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth!.Token);
+        var (client, _, _, _) = await factory.CreateConfirmedUserAsync(name);
         return client;
     }
 

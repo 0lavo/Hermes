@@ -1,8 +1,8 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
+using Hermes.Api.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -11,7 +11,7 @@ namespace Hermes.Tests;
 
 public class AuthTests : IClassFixture<HermesApiFactory>
 {
-    private const string ValidPassword = "Hermes2026";
+    private const string ValidPassword = HermesApiFactory.DefaultPassword;
     private readonly HermesApiFactory _factory;
 
     public AuthTests(HermesApiFactory factory)
@@ -31,7 +31,7 @@ public class AuthTests : IClassFixture<HermesApiFactory>
     // ---------- Registo ----------
 
     [Fact]
-    public async Task Register_ComDadosValidos_Devolve201ComTokenEUtilizador()
+    public async Task Register_ComDadosValidos_Devolve201SemSessaoEEnviaCodigoDeConfirmacao()
     {
         var client = _factory.CreateClient();
         var email = NewEmail();
@@ -39,11 +39,24 @@ public class AuthTests : IClassFixture<HermesApiFactory>
         var response = await RegisterAsync(client, email);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-
-        var body = await response.Content.ReadFromJsonAsync<AuthResponse>();
+        var body = await response.Content.ReadFromJsonAsync<MessageResponse>();
         Assert.NotNull(body);
-        Assert.Equal(email, body.User.Email);
-        Assert.False(string.IsNullOrWhiteSpace(body.Token));
+        Assert.False(string.IsNullOrWhiteSpace(body.Message));
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HermesDbContext>();
+        var user = await db.Users.SingleAsync(u => u.Email == email);
+        Assert.Null(user.EmailConfirmedAt);
+
+        // O código foi enviado pelo remetente simulado e na BD só existe o hash.
+        var sent = _factory.Email.LastFor(email, OtpPurpose.EmailConfirmation);
+        Assert.NotNull(sent);
+        Assert.Matches("^[0-9]{6}$", sent!.Code);
+
+        var stored = await db.OneTimeCodes.SingleAsync(c => c.UserId == user.Id);
+        Assert.Equal(OtpPurpose.EmailConfirmation, stored.Purpose);
+        Assert.Equal(64, stored.CodeHash.Length);
+        Assert.NotEqual(sent.Code, stored.CodeHash);
     }
 
     [Fact]
@@ -99,11 +112,10 @@ public class AuthTests : IClassFixture<HermesApiFactory>
     // ---------- Login ----------
 
     [Fact]
-    public async Task Login_ComCredenciaisCorretas_Devolve200ComToken()
+    public async Task Login_ComCredenciaisCorretasDeContaConfirmada_Devolve200ComToken()
     {
+        var email = _factory.SeedPasswordUsers(1)[0];
         var client = _factory.CreateClient();
-        var email = NewEmail();
-        await RegisterAsync(client, email);
 
         var response = await LoginAsync(client, email, ValidPassword);
 
@@ -115,11 +127,25 @@ public class AuthTests : IClassFixture<HermesApiFactory>
     }
 
     [Fact]
-    public async Task Login_PasswordErrada_Devolve401()
+    public async Task Login_ContaLocalSemEmailConfirmado_Devolve403SemToken()
     {
         var client = _factory.CreateClient();
         var email = NewEmail();
         await RegisterAsync(client, email);
+
+        var response = await LoginAsync(client, email, ValidPassword);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.Contains("Confirma", body);
+        Assert.DoesNotContain("\"token\"", body);
+    }
+
+    [Fact]
+    public async Task Login_PasswordErrada_Devolve401()
+    {
+        var email = _factory.SeedPasswordUsers(1)[0];
+        var client = _factory.CreateClient();
 
         var response = await LoginAsync(client, email, "errada12345");
 
@@ -151,12 +177,8 @@ public class AuthTests : IClassFixture<HermesApiFactory>
     [Fact]
     public async Task Logout_ComToken_Devolve204()
     {
-        var client = _factory.CreateClient();
-        var registerResponse = await RegisterAsync(client, NewEmail());
-        var body = await registerResponse.Content.ReadFromJsonAsync<AuthResponse>();
-        Assert.NotNull(body);
+        var (client, _, _, _) = await _factory.CreateConfirmedUserAsync();
 
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", body.Token);
         var response = await client.PostAsync("/api/auth/logout", null);
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);

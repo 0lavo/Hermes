@@ -39,21 +39,15 @@ public class MeTests : IClassFixture<HermesApiFactory>
     [Fact]
     public async Task Me_ComTokenValido_DevolveOUtilizadorDoToken()
     {
-        var client = _factory.CreateClient();
-        var email = $"{Guid.NewGuid():N}@hermes.pt";
-        var register = await client.PostAsJsonAsync("/api/auth/register",
-            new { name = "Teste", email, password = "Hermes2026" });
-        var auth = await register.Content.ReadFromJsonAsync<AuthResponse>();
-        Assert.NotNull(auth);
+        var (client, _, email, userId) = await _factory.CreateConfirmedUserAsync();
 
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.Token);
         var response = await client.GetAsync("/api/auth/me");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         var me = await response.Content.ReadFromJsonAsync<UserDto>();
         Assert.NotNull(me);
-        Assert.Equal(auth.User.Id, me.Id);
+        Assert.Equal(userId, me.Id);
         Assert.Equal(email, me.Email);
     }
 }
