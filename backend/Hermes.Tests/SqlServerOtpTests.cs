@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,6 +11,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -119,7 +121,7 @@ public class SqlServerOtpTests : IClassFixture<SqlServerHermesApiFactory>
         var (_, _, email, _) = await _factory.CreateConfirmedUserAsync();
         var client = _factory.CreateClient();
         (await client.PostAsJsonAsync("/api/auth/password/request", new { email })).EnsureSuccessStatusCode();
-        var code = _factory.Email.LastCode(email, OtpPurpose.PasswordReset)!;
+        var code = (await _factory.Email.WaitForSendAsync(email, OtpPurpose.PasswordReset)).Code;
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ =>
             _factory.CreateClient().PostAsJsonAsync("/api/auth/password/reset",
@@ -159,13 +161,19 @@ public class SqlServerOtpTests : IClassFixture<SqlServerHermesApiFactory>
         var client = _factory.CreateClient();
         await RegisterAsync(_factory, client, email);
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ =>
-            _factory.CreateClient().PostAsJsonAsync("/api/auth/email/request", new { email })));
-
-        Assert.All(responses, r => Assert.Equal(HttpStatusCode.Accepted, r.StatusCode));
-
         await using var db = _factory.CreateDbContext();
         var user = await db.Users.AsNoTracking().SingleAsync(u => u.Email == email);
+
+        async Task IssueAndSendAsync()
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var delivery = scope.ServiceProvider.GetRequiredService<IOtpDelivery>();
+            await delivery.IssueAndSendAsync(user.Id, email, OtpPurpose.EmailConfirmation);
+        }
+
+        await Task.WhenAll(IssueAndSendAsync(), IssueAndSendAsync());
+        Assert.Equal(3, _factory.Email.CountFor(email, OtpPurpose.EmailConfirmation));
+
         var active = await db.OneTimeCodes.AsNoTracking()
             .Where(c => c.UserId == user.Id && c.Purpose == OtpPurpose.EmailConfirmation && c.ConsumedAt == null)
             .ToListAsync();
@@ -229,28 +237,112 @@ public class SqlServerOtpTests : IClassFixture<SqlServerHermesApiFactory>
     }
 
     [SqlServerFact]
-    public async Task ResetNoSqlServer_RevogaJwtAnteriorEmRestESignalR()
+    public async Task DoisResetsNoMesmoInstante_RevogamJwtEmRestESignalR()
     {
-        var (oldClient, oldToken, email, _) = await _factory.CreateConfirmedUserAsync();
+        var (oldClient, oldToken, email, userId) = await _factory.CreateConfirmedUserAsync();
         Assert.Equal(HttpStatusCode.OK, (await oldClient.GetAsync("/api/auth/me")).StatusCode);
+        using var client = _factory.CreateClient();
 
-        (await _factory.CreateClient().PostAsJsonAsync("/api/auth/password/request", new { email }))
-            .EnsureSuccessStatusCode();
-        var code = _factory.Email.LastCode(email, OtpPurpose.PasswordReset)!;
-        (await _factory.CreateClient().PostAsJsonAsync("/api/auth/password/reset",
-            new { email, code, newPassword = NewPassword })).EnsureSuccessStatusCode();
+        async Task ResetAsync(int count, string password)
+        {
+            (await client.PostAsJsonAsync("/api/auth/password/request", new { email })).EnsureSuccessStatusCode();
+            var code = (await _factory.Email.WaitForSendAsync(email, OtpPurpose.PasswordReset, count)).Code;
+            (await client.PostAsJsonAsync("/api/auth/password/reset",
+                new { email, code, newPassword = password })).EnsureSuccessStatusCode();
+        }
 
-        // REST: o token antigo deixa de passar em OnTokenValidated.
-        Assert.Equal(HttpStatusCode.Unauthorized, (await oldClient.GetAsync("/api/auth/me")).StatusCode);
+        async Task<string> LoginAsync(string password)
+        {
+            using var response = await client.PostAsJsonAsync("/api/auth/login", new { email, password });
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<AuthResponse>())!.Token;
+        }
 
-        // SignalR: o handshake com o token antigo é recusado.
-        await using var hub = new Microsoft.AspNetCore.SignalR.Client.HubConnectionBuilder()
-            .WithUrl(new Uri(_factory.Server.BaseAddress, $"/hubs/rooms?access_token={oldToken}"), options =>
+        HubConnection BuildHub(string token, bool webSocket = false) => new HubConnectionBuilder()
+            .WithUrl(new Uri(_factory.Server.BaseAddress, $"/hubs/rooms?access_token={token}"), options =>
             {
-                options.Transports = Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
+                options.Transports = webSocket
+                    ? Microsoft.AspNetCore.Http.Connections.HttpTransportType.WebSockets
+                    : Microsoft.AspNetCore.Http.Connections.HttpTransportType.LongPolling;
                 options.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
+                if (webSocket)
+                {
+                    options.SkipNegotiation = true;
+                    options.WebSocketFactory = async (context, cancellationToken) =>
+                        await _factory.Server.CreateWebSocketClient().ConnectAsync(context.Uri, cancellationToken);
+                }
             })
             .Build();
-        await Assert.ThrowsAsync<HttpRequestException>(() => hub.StartAsync());
+
+        await ResetAsync(1, NewPassword);
+        var intermediateToken = await LoginAsync(NewPassword);
+        await using var db = _factory.CreateDbContext();
+        var staleUser = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId);
+        await using var openHub = BuildHub(intermediateToken, webSocket: true);
+        await openHub.StartAsync();
+        await openHub.InvokeAsync("LeaveRoom", "000000");
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        openHub.Closed += _ =>
+        {
+            closed.TrySetResult();
+            return Task.CompletedTask;
+        };
+
+        const string latestPassword = "UltimaPassword2026";
+        await ResetAsync(2, latestPassword);
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await oldClient.GetAsync("/api/auth/me")).StatusCode);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        // Login concorrente que leu a password anterior antes do segundo reset e só agora emite o JWT.
+        var delayedToken = scope.ServiceProvider.GetRequiredService<IJwtTokenService>().CreateToken(staleUser);
+        using var authenticated = _factory.CreateClient();
+        foreach (var token in new[] { oldToken, intermediateToken, delayedToken })
+        {
+            authenticated.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await authenticated.GetAsync("/api/auth/me")).StatusCode);
+            await using var hub = BuildHub(token);
+            await Assert.ThrowsAsync<HttpRequestException>(() => hub.StartAsync());
+        }
+
+        var latestToken = await LoginAsync(latestPassword);
+        authenticated.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", latestToken);
+        Assert.Equal(HttpStatusCode.OK, (await authenticated.GetAsync("/api/auth/me")).StatusCode);
+        await using var currentHub = BuildHub(latestToken, webSocket: true);
+        await currentHub.StartAsync();
+        scope.ServiceProvider.GetRequiredService<RevokedTokenNotifier>()
+            .Publish(userId, staleUser.TokensValidAfterUtc!.Value.Ticks);
+        await currentHub.InvokeAsync("LeaveRoom", "000000");
+    }
+
+    [SqlServerFact]
+    public async Task FalhaAoPersistirReset_ReverteOCodigoEASessao()
+    {
+        await using var factory = new SqlServerHermesApiFactory();
+        var (oldClient, _, email, userId) = await factory.CreateConfirmedUserAsync();
+        await using var db = factory.CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE dbo.Users ADD CONSTRAINT RejectPasswordReset CHECK (TokensValidAfterUtc IS NULL)");
+
+        using var client = factory.CreateClient();
+        (await client.PostAsJsonAsync("/api/auth/password/request", new { email })).EnsureSuccessStatusCode();
+        var code = (await factory.Email.WaitForSendAsync(email, OtpPurpose.PasswordReset)).Code;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var otp = scope.ServiceProvider.GetRequiredService<IOtpService>();
+            await Assert.ThrowsAsync<DbUpdateException>(() => otp.ResetPasswordAsync(userId, code, NewPassword));
+        }
+
+        var stored = await db.OneTimeCodes.AsNoTracking().SingleAsync(c => c.UserId == userId);
+        Assert.Null(stored.ConsumedAt);
+        var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId);
+        Assert.Null(user.TokensValidAfterUtc);
+        Assert.True(BCrypt.Net.BCrypt.Verify(Password, user.PasswordHash));
+        Assert.Equal(HttpStatusCode.OK, (await oldClient.GetAsync("/api/auth/me")).StatusCode);
+
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE dbo.Users DROP CONSTRAINT RejectPasswordReset");
+        (await client.PostAsJsonAsync("/api/auth/password/reset", new { email, code, newPassword = NewPassword }))
+            .EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await oldClient.GetAsync("/api/auth/me")).StatusCode);
     }
 }

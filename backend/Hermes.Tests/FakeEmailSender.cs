@@ -13,6 +13,7 @@ public sealed class FakeEmailSender : IEmailSender
     private readonly List<SentEmail> _sent = new();
 
     public bool FailSends { get; set; }
+    public Func<CancellationToken, Task>? BeforeSendAsync { get; set; }
 
     public IReadOnlyList<SentEmail> Sent
     {
@@ -25,8 +26,13 @@ public sealed class FakeEmailSender : IEmailSender
         }
     }
 
-    public Task SendOtpAsync(string email, OtpPurpose purpose, string code, CancellationToken cancellationToken = default)
+    public async Task SendOtpAsync(string email, OtpPurpose purpose, string code, CancellationToken cancellationToken = default)
     {
+        if (BeforeSendAsync is { } beforeSend)
+        {
+            await beforeSend(cancellationToken);
+        }
+
         lock (_gate)
         {
             _sent.Add(new SentEmail(email, purpose, code));
@@ -37,7 +43,23 @@ public sealed class FakeEmailSender : IEmailSender
             throw new EmailDeliveryException("Falha simulada de envio.");
         }
 
-        return Task.CompletedTask;
+    }
+
+    public async Task<SentEmail> WaitForSendAsync(string email, OtpPurpose purpose, int count = 1)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            lock (_gate)
+            {
+                if (CountFor(email, purpose) >= count)
+                {
+                    return LastFor(email, purpose)!;
+                }
+            }
+
+            await Task.Delay(10, timeout.Token);
+        }
     }
 
     public SentEmail? LastFor(string email, OtpPurpose purpose)

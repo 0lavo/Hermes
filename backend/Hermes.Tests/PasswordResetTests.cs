@@ -39,9 +39,10 @@ public class PasswordResetTests : IClassFixture<HermesApiFactory>
     private async Task<string> RequestCodeAsync(string email)
     {
         var client = _factory.CreateClient();
+        var count = _factory.Email.CountFor(email, OtpPurpose.PasswordReset);
         var response = await RequestResetAsync(client, email);
         response.EnsureSuccessStatusCode();
-        return _factory.Email.LastCode(email, OtpPurpose.PasswordReset)!;
+        return (await _factory.Email.WaitForSendAsync(email, OtpPurpose.PasswordReset, count + 1)).Code;
     }
 
     private HubConnection BuildHub(string path) =>
@@ -58,6 +59,40 @@ public class PasswordResetTests : IClassFixture<HermesApiFactory>
         var hub = BuildHub($"/hubs/rooms?access_token={token}");
         await hub.StartAsync();
         return hub;
+    }
+
+    [Fact]
+    public async Task PedidoDeReset_RespondeEnquantoORemetenteEstaBloqueado()
+    {
+        await using var factory = new HermesApiFactory();
+        using var client = factory.CreateClient();
+        var (_, _, email, _) = await factory.CreateConfirmedUserAsync();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Email.BeforeSendAsync = cancellationToken =>
+        {
+            entered.TrySetResult();
+            return release.Task.WaitAsync(cancellationToken);
+        };
+
+        try
+        {
+            var existing = RequestResetAsync(client, email);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var accepted = await existing.WaitAsync(TimeSpan.FromSeconds(5));
+            using var missing = await RequestResetAsync(client, $"{Guid.NewGuid():N}@hermes.pt")
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+            Assert.Equal(accepted.StatusCode, missing.StatusCode);
+            Assert.Equal(await accepted.Content.ReadAsStringAsync(), await missing.Content.ReadAsStringAsync());
+            Assert.Empty(factory.Email.Sent);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await factory.Email.WaitForSendAsync(email, OtpPurpose.PasswordReset);
     }
 
     [Fact]
@@ -102,23 +137,19 @@ public class PasswordResetTests : IClassFixture<HermesApiFactory>
         Assert.Equal(HttpStatusCode.BadRequest,
             (await ResetAsync(client, email, code, "OutraPassword2026")).StatusCode);
 
-        // A comparação iat/TokensValidAfterUtc tem precisão de segundos: avança-se o relógio
-        // para o novo token ser emitido num segundo posterior ao reset.
-        _factory.Time.Advance(TimeSpan.FromSeconds(2));
-
         Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(client, email, OldPassword)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await LoginAsync(client, email, NewPassword)).StatusCode);
     }
 
     [Fact]
-    public async Task Reset_LoginNoMesmoSegundo_RecebeTokenValidoSemRevogarOsAnteriores()
+    public async Task Reset_LoginNoMesmoSegundo_RecebeTokenValidoERevogaOAnterior()
     {
         var (oldClient, _, email, _) = await _factory.CreateConfirmedUserAsync();
         var code = await RequestCodeAsync(email);
         var reset = await ResetAsync(_factory.CreateClient(), email, code, NewPassword);
         reset.EnsureSuccessStatusCode();
 
-        // Sem avançar o relógio: o login novo é no mesmo segundo do reset e recebe iat = corte + 1.
+        // O login novo é no mesmo segundo do reset.
         var login = await LoginAsync(_factory.CreateClient(), email, NewPassword);
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         var auth = await login.Content.ReadFromJsonAsync<AuthResponse>();
@@ -172,7 +203,7 @@ public class PasswordResetTests : IClassFixture<HermesApiFactory>
         var reset = await ResetAsync(_factory.CreateClient(), email, code, NewPassword);
         reset.EnsureSuccessStatusCode();
 
-        // O mesmo JWT deixa de ser aceite em REST (OnTokenValidated compara iat com TokensValidAfterUtc).
+        // O mesmo JWT deixa de ser aceite em REST (OnTokenValidated verifica a versão das credenciais).
         var me = await oldClient.GetAsync("/api/auth/me");
         Assert.Equal(HttpStatusCode.Unauthorized, me.StatusCode);
 

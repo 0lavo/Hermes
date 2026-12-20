@@ -54,9 +54,9 @@ public static class EmailConfiguration
         }
 
         if (!Uri.TryCreate(options.Resend.BaseUrl, UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            || uri.Scheme != Uri.UriSchemeHttps)
         {
-            throw new InvalidOperationException("Email:Resend:BaseUrl tem de ser um URL http(s) absoluto.");
+            throw new InvalidOperationException("Email:Resend:BaseUrl tem de ser um URL HTTPS absoluto.");
         }
 
         if (options.Resend.TimeoutSeconds <= 0)

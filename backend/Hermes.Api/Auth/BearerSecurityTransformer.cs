@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 
@@ -34,6 +35,17 @@ public class BearerSecurityTransformer : IOpenApiDocumentTransformer
 
         foreach (var path in document.Paths)
         {
+            // A documentação gerada conserva um único ProducesResponseType por estado HTTP.
+            if (path.Key is "/api/auth/email/confirm" or "/api/auth/password/reset"
+                && path.Value.Operations?.TryGetValue(HttpMethod.Post, out var post) == true
+                && post.Responses?.TryGetValue("400", out var badRequest) == true)
+            {
+                badRequest.Content?.TryAdd("application/problem+json", new OpenApiMediaType
+                {
+                    Schema = new OpenApiSchemaReference(nameof(ValidationProblemDetails), document)
+                });
+            }
+
             if (AnonymousPaths.Contains(path.Key) || path.Value.Operations is null)
             {
                 continue;

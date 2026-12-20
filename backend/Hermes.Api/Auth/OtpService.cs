@@ -27,9 +27,6 @@ public interface IOtpService
     // Valida e consome o código, atualiza a password e revoga os JWT anteriores na mesma transação.
     Task<OtpVerificationResult> ResetPasswordAsync(
         int userId, string code, string newPassword, CancellationToken cancellationToken = default);
-
-    // Trabalho HMAC equivalente para pedidos de contas inexistentes (tempo comparável, sem enumeração).
-    void SimulateHashWork(OtpPurpose purpose);
 }
 
 // Geração, hash HMAC-SHA256 e consumo atómico dos códigos OTP (issue #80).
@@ -38,7 +35,7 @@ public interface IOtpService
 // - Na BD guarda-se só HMAC-SHA256(chave, userId:finalidade:código); a comparação é feita em tempo
 //   constante com CryptographicOperations.FixedTimeEquals.
 // - Validade de 10 minutos e máximo de 5 tentativas por código, verificados com TimeProvider.
-// - No SQL Server, a invalidação no reenvio e o consumo usam transações Serializable e updates
+// - No SQL Server, o reenvio usa uma transação Serializable; o consumo usa ReadCommitted e updates
 //   condicionais (ExecuteUpdate), para que pedidos paralelos não consumam o mesmo código nem
 //   deixem dois códigos ativos. O InMemory não suporta transações/ExecuteUpdate: usa o mesmo
 //   fluxo e as mesmas regras (expiração, teto de tentativas, código errado/expirado) com o
@@ -48,26 +45,40 @@ public sealed class OtpService : IOtpService
     private readonly HermesDbContext _db;
     private readonly TimeProvider _time;
     private readonly OtpOptions _options;
+    private readonly RevokedTokenNotifier _revocations;
 
-    public OtpService(HermesDbContext db, TimeProvider time, IOptions<OtpOptions> options)
+    public OtpService(HermesDbContext db, TimeProvider time, IOptions<OtpOptions> options,
+        RevokedTokenNotifier revocations)
     {
         _db = db;
         _time = time;
         _options = options.Value;
+        _revocations = revocations;
     }
 
     public async Task<string> IssueAsync(int userId, OtpPurpose purpose, CancellationToken cancellationToken = default)
     {
-        var now = Now();
-        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
-        var hash = Hash(userId, purpose, code);
-
         for (var attempt = 0; ; attempt++)
         {
             await using var transaction = await BeginSerializableAsync(cancellationToken);
             try
             {
+                var now = Now();
                 await InvalidateActiveAsync(userId, purpose, now, cancellationToken);
+                var previous = await _db.OneTimeCodes.AsNoTracking()
+                    .Where(c => c.UserId == userId && c.Purpose == purpose && c.ExpiresAt > now)
+                    .Select(c => c.CodeHash)
+                    .ToListAsync(cancellationToken);
+
+                string code;
+                string hash;
+                do
+                {
+                    code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
+                    hash = Hash(userId, purpose, code);
+                } while (previous.Contains(hash, StringComparer.Ordinal));
+
+                now = Now();
                 _db.OneTimeCodes.Add(new OneTimeCode
                 {
                     UserId = userId,
@@ -104,7 +115,7 @@ public sealed class OtpService : IOtpService
             userId,
             OtpPurpose.EmailConfirmation,
             code,
-            async _ =>
+            async () =>
             {
                 var user = await _db.Users.FindAsync([userId], cancellationToken);
                 if (user is not null && user.EmailConfirmedAt is null)
@@ -115,56 +126,38 @@ public sealed class OtpService : IOtpService
             cancellationToken);
     }
 
-    public Task<OtpVerificationResult> ResetPasswordAsync(
+    public async Task<OtpVerificationResult> ResetPasswordAsync(
         int userId, string code, string newPassword, CancellationToken cancellationToken = default)
     {
-        var now = Now();
-        // O hash BCrypt é calculado fora da transação para não segurar locks durante o hashing.
-        var passwordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
-
-        return ConsumeAsync(
+        long version = 0;
+        var result = await ConsumeAsync(
             userId,
             OtpPurpose.PasswordReset,
             code,
-            async activeCode =>
+            async () =>
             {
                 var user = await _db.Users.FindAsync([userId], cancellationToken);
-                if (user is null)
-                {
-                    return;
-                }
-
-                user.PasswordHash = passwordHash;
-                user.TokensValidAfterUtc = now;
-
-                // Invalida todos os outros códigos de recuperação ainda ativos.
-                var remaining = await _db.OneTimeCodes
-                    .Where(c => c.UserId == userId
-                        && c.Purpose == OtpPurpose.PasswordReset
-                        && c.ConsumedAt == null
-                        && c.Id != activeCode.Id)
-                    .ToListAsync(cancellationToken);
-                foreach (var other in remaining)
-                {
-                    other.ConsumedAt = now;
-                }
+                user!.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+                version = Math.Max(Now().Ticks, (user.TokensValidAfterUtc?.Ticks ?? 0) + 1);
+                user.TokensValidAfterUtc = new DateTime(version, DateTimeKind.Utc);
             },
             cancellationToken);
-    }
 
-    public void SimulateHashWork(OtpPurpose purpose)
-    {
-        _ = Hash(0, purpose, "000000");
+        if (result == OtpVerificationResult.Success)
+        {
+            _revocations.Publish(userId, version);
+        }
+
+        return result;
     }
 
     private async Task<OtpVerificationResult> ConsumeAsync(
         int userId,
         OtpPurpose purpose,
         string code,
-        Func<OneTimeCode, Task> onConsumed,
+        Func<Task> onConsumed,
         CancellationToken cancellationToken)
     {
-        var now = Now();
         var providedHash = Hash(userId, purpose, code?.Trim() ?? string.Empty);
         var maxAttempts = _options.MaxAttempts;
 
@@ -181,6 +174,7 @@ public sealed class OtpService : IOtpService
                 .ThenByDescending(c => c.Id)
                 .FirstOrDefaultAsync(cancellationToken);
 
+            var now = Now();
             if (active is null)
             {
                 await CommitAsync(transaction, cancellationToken);
@@ -201,7 +195,7 @@ public sealed class OtpService : IOtpService
             {
                 // Teto de tentativas atómico: o update condicional não passa dos 5 mesmo em paralelo.
                 await _db.OneTimeCodes
-                    .Where(c => c.Id == active.Id && c.ConsumedAt == null && c.Attempts < maxAttempts)
+                    .Where(c => c.Id == active.Id && c.ConsumedAt == null && c.ExpiresAt > now && c.Attempts < maxAttempts)
                     .ExecuteUpdateAsync(s => s.SetProperty(c => c.Attempts, c => c.Attempts + 1), cancellationToken);
                 await CommitAsync(transaction, cancellationToken);
                 return OtpVerificationResult.Invalid;
@@ -212,8 +206,7 @@ public sealed class OtpService : IOtpService
                 .Where(c => c.Id == active.Id
                     && c.ConsumedAt == null
                     && c.ExpiresAt > now
-                    && c.Attempts < maxAttempts
-                    && c.CodeHash == providedHash)
+                    && c.Attempts < maxAttempts)
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.ConsumedAt, now), cancellationToken);
 
             if (consumed != 1)
@@ -222,7 +215,14 @@ public sealed class OtpService : IOtpService
                 return OtpVerificationResult.Invalid;
             }
 
-            await onConsumed(active);
+            // O UPDATE pode ter esperado por um lock até depois da expiração.
+            if (active.ExpiresAt <= Now())
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return OtpVerificationResult.Expired;
+            }
+
+            await onConsumed();
             await _db.SaveChangesAsync(cancellationToken);
             await CommitAsync(transaction, cancellationToken);
             return OtpVerificationResult.Success;
@@ -239,7 +239,8 @@ public sealed class OtpService : IOtpService
         {
             return OtpVerificationResult.Invalid;
         }
-        if (activeMemory.ExpiresAt <= now)
+        var memoryNow = Now();
+        if (activeMemory.ExpiresAt <= memoryNow)
         {
             return OtpVerificationResult.Expired;
         }
@@ -255,8 +256,8 @@ public sealed class OtpService : IOtpService
             return OtpVerificationResult.Invalid;
         }
 
-        activeMemory.ConsumedAt = now;
-        await onConsumed(activeMemory);
+        activeMemory.ConsumedAt = memoryNow;
+        await onConsumed();
         await _db.SaveChangesAsync(cancellationToken);
         return OtpVerificationResult.Success;
     }

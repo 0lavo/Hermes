@@ -1,6 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using Hermes.Api.Auth;
+using Hermes.Api.Data;
+using Hermes.Api.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Hermes.Tests;
@@ -9,6 +14,11 @@ namespace Hermes.Tests;
 public class OtpRateLimitTests
 {
     private const string Password = HermesApiFactory.DefaultPassword;
+
+    private sealed class SchoolFactory : HermesApiFactory
+    {
+        protected override void ConfigureRateLimits(RateLimitOptions limits) { }
+    }
 
     private sealed class LimitingFactory : HermesApiFactory
     {
@@ -41,6 +51,74 @@ public class OtpRateLimitTests
             new { name = "Teste", email, password = Password });
         register.EnsureSuccessStatusCode();
         return factory.Email.LastCode(email, Hermes.Api.Entities.OtpPurpose.EmailConfirmation)!;
+    }
+
+    [Fact]
+    public async Task TurmaDe60NoMesmoIp_PodePedirReenviarEConfirmar()
+    {
+        await using var factory = new SchoolFactory();
+        var emails = factory.SeedPasswordUsers(60);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HermesDbContext>();
+            foreach (var user in await db.Users.ToListAsync())
+            {
+                user.EmailConfirmedAt = null;
+            }
+
+            await db.SaveChangesAsync();
+        }
+
+        using var client = factory.CreateClientFromIp("203.0.113.60");
+        const OtpPurpose purpose = OtpPurpose.EmailConfirmation;
+        var firstRequests = await Task.WhenAll(emails.Select(email => RequestEmailCodeAsync(client, email)));
+        Assert.All(firstRequests, r => Assert.Equal(HttpStatusCode.Accepted, r.StatusCode));
+        await Task.WhenAll(emails.Select(email => factory.Email.WaitForSendAsync(email, purpose)));
+
+        factory.Time.Advance(TimeSpan.FromSeconds(61));
+        var retries = await Task.WhenAll(emails.Select(email => RequestEmailCodeAsync(client, email)));
+        Assert.All(retries, r => Assert.Equal(HttpStatusCode.Accepted, r.StatusCode));
+        var deliveries = await Task.WhenAll(emails.Select(email => factory.Email.WaitForSendAsync(email, purpose, 2)));
+
+        var confirmations = await Task.WhenAll(deliveries.Select(async delivery =>
+        {
+            var wrong = delivery.Code == "000000" ? "111111" : "000000";
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var rejected = await ConfirmEmailAsync(client, delivery.Email, wrong);
+                Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            }
+
+            return await ConfirmEmailAsync(client, delivery.Email, delivery.Code);
+        }));
+        Assert.All(confirmations, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        Assert.Equal(HttpStatusCode.TooManyRequests,
+            (await ConfirmEmailAsync(client, emails[0], "000000")).StatusCode);
+    }
+
+    [Fact]
+    public void Limpeza_RemoveChavesInativasPelaJanelaDeCadaLimite()
+    {
+        var time = new TestTimeProvider();
+        var limiter = new OtpAbuseLimiter(time, Options.Create(new RateLimitOptions
+        {
+            OtpIssueAccount = new AuthEndpointRateLimit(5, 120),
+            OtpIssueIp = new AuthEndpointRateLimit(120, 600),
+            OtpVerifyFailuresAccount = new AuthEndpointRateLimit(10, 300),
+            OtpVerifyFailuresIp = new AuthEndpointRateLimit(180, 900)
+        }));
+
+        Assert.True(limiter.TryAdmitIssue("inativa@example.test", "203.0.113.1").IsAllowed);
+        Assert.True(limiter.TryRegisterVerifyAttempt("inativa@example.test", "203.0.113.1").IsAllowed);
+        Assert.Equal(4, limiter.TrackedKeyCount);
+
+        time.Advance(TimeSpan.FromSeconds(301));
+        Assert.True(limiter.TryAdmitIssue("ativa@example.test", "203.0.113.2").IsAllowed);
+        Assert.Equal(4, limiter.TrackedKeyCount); // Duas chaves de conta antigas foram removidas.
+
+        time.Advance(TimeSpan.FromSeconds(600));
+        Assert.True(limiter.TryRegisterVerifyAttempt("nova@example.test", "203.0.113.3").IsAllowed);
+        Assert.Equal(2, limiter.TrackedKeyCount);
     }
 
     [Fact]
@@ -80,39 +158,31 @@ public class OtpRateLimitTests
         const Hermes.Api.Entities.OtpPurpose purpose = Hermes.Api.Entities.OtpPurpose.EmailConfirmation;
         var sentAfterRegister = factory.Email.CountFor(email, purpose);
 
-        // Primeiro pedido: admitido (1.º dos 2 permitidos na janela) e envia código novo.
+        // O código inicial do registo já contou para o cooldown e para a janela.
         Assert.Equal(HttpStatusCode.Accepted, (await RequestEmailCodeAsync(client, email)).StatusCode);
-        Assert.Equal(sentAfterRegister + 1, factory.Email.CountFor(email, purpose));
 
-        // Pedido imediato dentro do cooldown: 202 genérico mas sem emissão/envio novo.
-        Assert.Equal(HttpStatusCode.Accepted, (await RequestEmailCodeAsync(client, email)).StatusCode);
-        Assert.Equal(sentAfterRegister + 1, factory.Email.CountFor(email, purpose));
-
-        // Passado o cooldown: segundo código permitido (limite da janela = 2).
         factory.Time.Advance(TimeSpan.FromSeconds(61));
         Assert.Equal(HttpStatusCode.Accepted, (await RequestEmailCodeAsync(client, email)).StatusCode);
-        Assert.Equal(sentAfterRegister + 2, factory.Email.CountFor(email, purpose));
+        await factory.Email.WaitForSendAsync(email, purpose, sentAfterRegister + 1);
 
-        // Terceiro pedido na mesma janela de 900 s: conta limitada → 202 genérico, sem enviar.
         factory.Time.Advance(TimeSpan.FromSeconds(61));
         var limited = await RequestEmailCodeAsync(client, email);
         Assert.Equal(HttpStatusCode.Accepted, limited.StatusCode);
         Assert.Equal(
             "Se o e-mail existir, receberás um código para confirmares a tua conta.",
             (await limited.Content.ReadFromJsonAsync<MessageResponse>())!.Message);
-        Assert.Equal(sentAfterRegister + 2, factory.Email.CountFor(email, purpose));
 
-        // Outra conta no mesmo IP não é afetada pelo limite da primeira.
+        // A entrega desta conta também confirma que a fila já processou os pedidos anteriores.
         var colleague = $"{Guid.NewGuid():N}@hermes.pt";
         await RegisterAsync(factory, client, colleague);
-        var colleagueBefore = factory.Email.CountFor(colleague, purpose);
+        factory.Time.Advance(TimeSpan.FromSeconds(61));
         Assert.Equal(HttpStatusCode.Accepted, (await RequestEmailCodeAsync(client, colleague)).StatusCode);
-        Assert.Equal(colleagueBefore + 1, factory.Email.CountFor(colleague, purpose));
+        await factory.Email.WaitForSendAsync(colleague, purpose, 2);
+        Assert.Equal(sentAfterRegister + 1, factory.Email.CountFor(email, purpose));
 
-        // Passada a janela, a conta volta a poder pedir código.
         factory.Time.Advance(TimeSpan.FromSeconds(900));
         Assert.Equal(HttpStatusCode.Accepted, (await RequestEmailCodeAsync(client, email)).StatusCode);
-        Assert.Equal(sentAfterRegister + 3, factory.Email.CountFor(email, purpose));
+        await factory.Email.WaitForSendAsync(email, purpose, sentAfterRegister + 2);
     }
 
     [Fact]
@@ -128,7 +198,7 @@ public class OtpRateLimitTests
         const Hermes.Api.Entities.OtpPurpose purpose = Hermes.Api.Entities.OtpPurpose.PasswordReset;
 
         Assert.Equal(HttpStatusCode.Accepted, (await RequestResetAsync(client, email)).StatusCode);
-        Assert.Equal(1, factory.Email.CountFor(email, purpose));
+        await factory.Email.WaitForSendAsync(email, purpose);
 
         var limited = await RequestResetAsync(client, email);
         Assert.Equal(HttpStatusCode.Accepted, limited.StatusCode);
@@ -166,7 +236,7 @@ public class OtpRateLimitTests
         // Pedir um código novo não repõe o limite cumulativo: a tentativa seguinte é 429,
         // mesmo com o código correto.
         Assert.Equal(HttpStatusCode.Accepted, (await RequestEmailCodeAsync(client, email)).StatusCode);
-        var freshCode = factory.Email.LastCode(email, Hermes.Api.Entities.OtpPurpose.EmailConfirmation)!;
+        var freshCode = (await factory.Email.WaitForSendAsync(email, Hermes.Api.Entities.OtpPurpose.EmailConfirmation, 2)).Code;
         var blocked = await ConfirmEmailAsync(client, email, freshCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, blocked.StatusCode);
         Assert.True(blocked.Headers.Contains("Retry-After"));

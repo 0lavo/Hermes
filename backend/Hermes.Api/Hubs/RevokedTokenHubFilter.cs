@@ -8,17 +8,46 @@ namespace Hermes.Api.Hubs;
 // Assim uma ligação aberta com token revogado não consegue invocar JoinRoom/LeaveRoom, mesmo que o
 // kick em processo não a tenha fechado (ex.: pedido noutra instância). Cada verificação usa um scope
 // próprio para ler o estado atual da BD.
-public sealed class RevokedTokenHubFilter : IHubFilter
+public sealed class RevokedTokenHubFilter(RevokedTokenNotifier notifier) : IHubFilter
 {
     public async Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
     {
-        if (!await IsValidAsync(context.Context, context.ServiceProvider))
+        var connection = context.Context;
+        if (connection.User?.GetUserId() is not int userId)
         {
-            context.Context.Abort();
+            connection.Abort();
             throw new HubException("Sessão expirada. Entra novamente.");
         }
 
-        await next(context);
+        // Subscrever antes de ler a BD fecha a corrida entre o handshake e o reset.
+        notifier.Subscribe(userId, connection.ConnectionId,
+            JwtTokenClaims.GetPasswordVersion(connection.User), connection.Abort);
+        try
+        {
+            if (!await IsValidAsync(connection, context.ServiceProvider))
+            {
+                connection.Abort();
+                throw new HubException("Sessão expirada. Entra novamente.");
+            }
+
+            await next(context);
+        }
+        catch
+        {
+            notifier.Unsubscribe(userId, connection.ConnectionId);
+            throw;
+        }
+    }
+
+    public Task OnDisconnectedAsync(HubLifetimeContext context, Exception? exception,
+        Func<HubLifetimeContext, Exception?, Task> next)
+    {
+        if (context.Context.User?.GetUserId() is int userId)
+        {
+            notifier.Unsubscribe(userId, context.Context.ConnectionId);
+        }
+
+        return next(context, exception);
     }
 
     public async ValueTask<object?> InvokeMethodAsync(
@@ -43,8 +72,8 @@ public sealed class RevokedTokenHubFilter : IHubFilter
 
         using var scope = services.CreateScope();
         var revocation = scope.ServiceProvider.GetRequiredService<ITokenRevocationService>();
-        var issuedAt = JwtTokenClaims.GetIssuedAt(context.User);
+        var version = JwtTokenClaims.GetPasswordVersion(context.User);
         return !await revocation.IsTokenRevokedAsync(
-            userId.Value, issuedAt, context.ConnectionAborted);
+            userId.Value, version, context.ConnectionAborted);
     }
 }

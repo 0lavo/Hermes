@@ -19,6 +19,7 @@ public class AuthController : ControllerBase
     private readonly FailedLoginTracker _failedLogins;
     private readonly IOtpDelivery _delivery;
     private readonly TimeProvider _time;
+    private readonly OtpAbuseLimiter _otpLimiter;
 
     public AuthController(
         HermesDbContext db,
@@ -26,7 +27,8 @@ public class AuthController : ControllerBase
         IGoogleTokenValidator google,
         FailedLoginTracker failedLogins,
         IOtpDelivery delivery,
-        TimeProvider time)
+        TimeProvider time,
+        OtpAbuseLimiter otpLimiter)
     {
         _db = db;
         _tokens = tokens;
@@ -34,6 +36,7 @@ public class AuthController : ControllerBase
         _failedLogins = failedLogins;
         _delivery = delivery;
         _time = time;
+        _otpLimiter = otpLimiter;
     }
 
     [HttpPost("register")]
@@ -71,8 +74,11 @@ public class AuthController : ControllerBase
         }
 
         // Uma falha no envio não desfaz a conta: o utilizador pode pedir/reenviar o código.
-        await _delivery.IssueAndSendAsync(
-            user.Id, user.Email, OtpPurpose.EmailConfirmation, HttpContext.RequestAborted);
+        if (_otpLimiter.TryAdmitIssue(email, HttpContext.Connection.RemoteIpAddress?.ToString()).IsAllowed)
+        {
+            await _delivery.IssueAndSendAsync(
+                user.Id, user.Email, OtpPurpose.EmailConfirmation, HttpContext.RequestAborted);
+        }
 
         return StatusCode(StatusCodes.Status201Created,
             new MessageResponse("Conta criada. Confirma o teu e-mail para entrares."));

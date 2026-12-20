@@ -16,8 +16,8 @@ public class User
     // apenas quando o token validado traz EmailVerified = true.
     public DateTime? EmailConfirmedAt { get; set; }
 
-    // Instante (UTC) a partir do qual os JWT emitidos antes deixam de ser aceites (após reset).
-    // A comparação com o claim iat é feita ao segundo (ver TokenRevocationService).
+    // Versão das credenciais em ticks UTC, estritamente crescente a cada reset.
+    // Só são aceites JWT que incluam a versão usada quando a password foi validada.
     public DateTime? TokensValidAfterUtc { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

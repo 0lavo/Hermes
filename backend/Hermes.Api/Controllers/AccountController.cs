@@ -12,7 +12,7 @@ namespace Hermes.Api.Controllers;
 //
 // - Endpoints públicos (não exigem sessão normal).
 // - Pedidos de código respondem sempre 202 com a mesma mensagem, mesmo para e-mail inexistente,
-//   já confirmado ou conta só Google; o trabalho HMAC é equivalente para o tempo ser comparável.
+//   já confirmado ou conta só Google; a pesquisa e o envio decorrem fora do pedido HTTP.
 // - Erros de confirmação/reset usam sempre a mesma mensagem genérica (não distinguem inexistente,
 //   expirado, tentativas esgotadas ou código errado).
 // - O reset não autentica, não confirma o e-mail e não cria password em contas só Google.
@@ -28,67 +28,34 @@ public class AccountController : ControllerBase
 
     private readonly HermesDbContext _db;
     private readonly IOtpService _otp;
-    private readonly IOtpDelivery _delivery;
+    private readonly OtpRequestQueue _requests;
     private readonly OtpAbuseLimiter _limiter;
-    private readonly ITokenRevocationService _revocations;
 
     public AccountController(
         HermesDbContext db,
         IOtpService otp,
-        IOtpDelivery delivery,
-        OtpAbuseLimiter limiter,
-        ITokenRevocationService revocations)
+        OtpRequestQueue requests,
+        OtpAbuseLimiter limiter)
     {
         _db = db;
         _otp = otp;
-        _delivery = delivery;
+        _requests = requests;
         _limiter = limiter;
-        _revocations = revocations;
     }
 
     [HttpPost("email/request")]
     [EnableRateLimiting(AuthRateLimiting.OtpRequestPolicy)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status202Accepted)]
-    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
-    public async Task<IActionResult> RequestEmailConfirmation(EmailRequest request, CancellationToken cancellationToken)
-    {
-        var email = Normalize(request.Email);
-        var ip = ClientIp();
-
-        var admission = _limiter.TryAdmitIssue(email, ip);
-        if (admission.Kind == OtpLimitKind.IpLimited)
-        {
-            return TooMany(admission.RetryAfter);
-        }
-
-        if (admission.Kind == OtpLimitKind.AccountLimited)
-        {
-            _otp.SimulateHashWork(OtpPurpose.EmailConfirmation);
-            return Accepted(new MessageResponse(EmailRequestMessage));
-        }
-
-        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
-
-        // Só contas locais ainda não confirmadas recebem código; todas as outras seguem a mesma resposta.
-        if (user is not null && user.PasswordHash is not null && user.EmailConfirmedAt is null)
-        {
-            await _delivery.IssueAndSendAsync(
-                user.Id, user.Email, OtpPurpose.EmailConfirmation, cancellationToken);
-        }
-        else
-        {
-            _otp.SimulateHashWork(OtpPurpose.EmailConfirmation);
-        }
-
-        return Accepted(new MessageResponse(EmailRequestMessage));
-    }
+    public IActionResult RequestEmailConfirmation(EmailRequest request) =>
+        RequestCode(Normalize(request.Email), OtpPurpose.EmailConfirmation, EmailRequestMessage);
 
     [HttpPost("email/confirm")]
     [EnableRateLimiting(AuthRateLimiting.OtpConfirmPolicy)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest, "application/json")]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ConfirmEmail(EmailConfirmRequest request, CancellationToken cancellationToken)
     {
@@ -110,60 +77,25 @@ public class AccountController : ControllerBase
 
         if (result != OtpVerificationResult.Success)
         {
-            if (user is null)
-            {
-                _otp.SimulateHashWork(OtpPurpose.EmailConfirmation);
-            }
-
             return BadRequest(new ErrorResponse(InvalidCodeMessage));
         }
 
-        _limiter.ResetVerify(email);
         return Ok(new MessageResponse("E-mail confirmado. Já podes entrar."));
     }
 
     [HttpPost("password/request")]
     [EnableRateLimiting(AuthRateLimiting.OtpRequestPolicy)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status202Accepted)]
-    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
-    public async Task<IActionResult> RequestPasswordReset(PasswordRequest request, CancellationToken cancellationToken)
-    {
-        var email = Normalize(request.Email);
-        var ip = ClientIp();
-
-        var admission = _limiter.TryAdmitIssue(email, ip);
-        if (admission.Kind == OtpLimitKind.IpLimited)
-        {
-            return TooMany(admission.RetryAfter);
-        }
-
-        if (admission.Kind == OtpLimitKind.AccountLimited)
-        {
-            _otp.SimulateHashWork(OtpPurpose.PasswordReset);
-            return Accepted(new MessageResponse(PasswordRequestMessage));
-        }
-
-        var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email == email, cancellationToken);
-
-        // Só contas locais com password recebem código; contas só Google nunca criam credencial.
-        if (user is not null && user.PasswordHash is not null)
-        {
-            await _delivery.IssueAndSendAsync(user.Id, user.Email, OtpPurpose.PasswordReset, cancellationToken);
-        }
-        else
-        {
-            _otp.SimulateHashWork(OtpPurpose.PasswordReset);
-        }
-
-        return Accepted(new MessageResponse(PasswordRequestMessage));
-    }
+    public IActionResult RequestPasswordReset(PasswordRequest request) =>
+        RequestCode(Normalize(request.Email), OtpPurpose.PasswordReset, PasswordRequestMessage);
 
     [HttpPost("password/reset")]
     [EnableRateLimiting(AuthRateLimiting.OtpConfirmPolicy)]
     [ProducesResponseType(typeof(MessageResponse), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest, "application/json")]
     [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> ResetPassword(PasswordResetRequest request, CancellationToken cancellationToken)
     {
@@ -185,21 +117,22 @@ public class AccountController : ControllerBase
 
         if (result != OtpVerificationResult.Success)
         {
-            if (user is null)
-            {
-                _otp.SimulateHashWork(OtpPurpose.PasswordReset);
-            }
-
             return BadRequest(new ErrorResponse(InvalidCodeMessage));
         }
 
-        _limiter.ResetVerify(email);
-
-        // O OtpService já fez commit de TokensValidAfterUtc: publicar agora fecha as ligações
-        // SignalR abertas e os JWT anteriores passam a ser recusados em REST e no hub.
-        _revocations.NotifyRevoked(user!.Id);
 
         return Ok(new MessageResponse("Palavra-passe redefinida. Entra com a nova palavra-passe."));
+    }
+
+    private IActionResult RequestCode(string email, OtpPurpose purpose, string message)
+    {
+        var admission = _limiter.TryAdmitIssue(email, ClientIp(), () => _requests.TryEnqueue(email, purpose));
+        if (admission.Kind is OtpLimitKind.IpLimited or OtpLimitKind.QueueFull)
+        {
+            return TooMany(admission.RetryAfter);
+        }
+
+        return Accepted(new MessageResponse(message));
     }
 
     private ObjectResult TooMany(TimeSpan retryAfter)

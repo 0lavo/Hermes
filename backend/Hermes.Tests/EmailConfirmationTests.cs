@@ -76,7 +76,7 @@ public class EmailConfirmationTests : IClassFixture<HermesApiFactory>
 
         var request = await RequestEmailCodeAsync(client, email);
         Assert.Equal(HttpStatusCode.Accepted, request.StatusCode);
-        var second = _factory.Email.LastCode(email, OtpPurpose.EmailConfirmation)!;
+        var second = (await _factory.Email.WaitForSendAsync(email, OtpPurpose.EmailConfirmation, 2)).Code;
         Assert.NotEqual(first, second);
 
         Assert.Equal(HttpStatusCode.BadRequest,
@@ -94,7 +94,7 @@ public class EmailConfirmationTests : IClassFixture<HermesApiFactory>
         var confirmationCode = _factory.Email.LastCode(email, OtpPurpose.EmailConfirmation)!;
 
         await RequestResetAsync(client, email);
-        var resetCode = _factory.Email.LastCode(email, OtpPurpose.PasswordReset)!;
+        var resetCode = (await _factory.Email.WaitForSendAsync(email, OtpPurpose.PasswordReset)).Code;
 
         Assert.Equal(HttpStatusCode.BadRequest,
             (await ConfirmEmailAsync(client, email, resetCode)).StatusCode);
@@ -192,10 +192,10 @@ public class EmailConfirmationTests : IClassFixture<HermesApiFactory>
 
         var responses = new[]
         {
-            await RequestEmailCodeAsync(client, unconfirmedEmail),
             await RequestEmailCodeAsync(client, confirmedEmail),
             await RequestEmailCodeAsync(client, googleEmail),
-            await RequestEmailCodeAsync(client, missingEmail)
+            await RequestEmailCodeAsync(client, missingEmail),
+            await RequestEmailCodeAsync(client, unconfirmedEmail)
         };
 
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.Accepted, r.StatusCode));
@@ -203,7 +203,7 @@ public class EmailConfirmationTests : IClassFixture<HermesApiFactory>
         Assert.Single(bodies.Distinct());
 
         // Só a conta local por confirmar recebe código; as outras não.
-        Assert.NotNull(_factory.Email.LastFor(unconfirmedEmail, OtpPurpose.EmailConfirmation));
+        await _factory.Email.WaitForSendAsync(unconfirmedEmail, OtpPurpose.EmailConfirmation, 2);
         Assert.Null(_factory.Email.LastFor(confirmedEmail, OtpPurpose.EmailConfirmation));
         Assert.Null(_factory.Email.LastFor(googleEmail, OtpPurpose.EmailConfirmation));
         Assert.Null(_factory.Email.LastFor(missingEmail, OtpPurpose.EmailConfirmation));
@@ -220,6 +220,9 @@ public class EmailConfirmationTests : IClassFixture<HermesApiFactory>
 
         var request = await RequestResetAsync(client, googleEmail);
         Assert.Equal(HttpStatusCode.Accepted, request.StatusCode);
+        var (_, _, localEmail, _) = await _factory.CreateConfirmedUserAsync();
+        (await RequestResetAsync(client, localEmail)).EnsureSuccessStatusCode();
+        await _factory.Email.WaitForSendAsync(localEmail, OtpPurpose.PasswordReset);
         Assert.Null(_factory.Email.LastFor(googleEmail, OtpPurpose.PasswordReset));
 
         var reset = await ResetPasswordAsync(client, googleEmail, "123456", "NovaPassword2026");

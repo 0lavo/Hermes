@@ -8,7 +8,8 @@ public enum OtpLimitKind
 {
     Allowed,
     AccountLimited,
-    IpLimited
+    IpLimited,
+    QueueFull
 }
 
 public readonly record struct OtpLimitDecision(OtpLimitKind Kind, TimeSpan RetryAfter)
@@ -25,7 +26,7 @@ public sealed class OtpAbuseLimiter
 {
     private static readonly TimeSpan MaxSweepInterval = TimeSpan.FromSeconds(60);
 
-    private readonly Dictionary<string, List<DateTimeOffset>> _events = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (TimeSpan Window, List<DateTimeOffset> Events)> _events = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private readonly TimeProvider _time;
     private readonly IOptions<RateLimitOptions> _options;
@@ -39,7 +40,7 @@ public sealed class OtpAbuseLimiter
 
     // Admissão de um pedido de emissão (registo, pedir ou reenviar código).
     // Conta tanto a janela por conta/e-mail como o cooldown de reenvio e o limite por IP.
-    public OtpLimitDecision TryAdmitIssue(string email, string? clientIp)
+    public OtpLimitDecision TryAdmitIssue(string email, string? clientIp, Func<bool>? enqueue = null)
     {
         var limits = _options.Value;
         var accountKey = KeyFor("otp-issue-account", email);
@@ -77,16 +78,21 @@ public sealed class OtpAbuseLimiter
                 return new OtpLimitDecision(OtpLimitKind.IpLimited, Remaining(ipEvents[0], ipWindow, now));
             }
 
+            if (enqueue is not null && !enqueue())
+            {
+                return new OtpLimitDecision(OtpLimitKind.QueueFull, TimeSpan.FromSeconds(30));
+            }
+
             accountEvents.Add(now);
-            _events[accountKey] = accountEvents;
+            _events[accountKey] = (accountWindow, accountEvents);
             ipEvents.Add(now);
-            _events[ipKey] = ipEvents;
+            _events[ipKey] = (ipWindow, ipEvents);
             return new OtpLimitDecision(OtpLimitKind.Allowed, TimeSpan.Zero);
         }
     }
 
     // Admissão de uma tentativa de confirmação/reset. Conta a tentativa na admissão (para paralelismo
-    // não ultrapassar o teto); um sucesso limpa as tentativas da conta com ResetVerify.
+    // não ultrapassar o teto); os contadores duram toda a janela.
     public OtpLimitDecision TryRegisterVerifyAttempt(string email, string? clientIp)
     {
         var limits = _options.Value;
@@ -115,19 +121,21 @@ public sealed class OtpAbuseLimiter
             }
 
             accountEvents.Add(now);
-            _events[accountKey] = accountEvents;
+            _events[accountKey] = (accountWindow, accountEvents);
             ipEvents.Add(now);
-            _events[ipKey] = ipEvents;
+            _events[ipKey] = (ipWindow, ipEvents);
             return new OtpLimitDecision(OtpLimitKind.Allowed, TimeSpan.Zero);
         }
     }
 
-    // Um código válido prova que é o dono da conta: as tentativas dessa conta deixam de contar.
-    public void ResetVerify(string email)
+    internal int TrackedKeyCount
     {
-        lock (_gate)
+        get
         {
-            _events.Remove(KeyFor("otp-verify-account", email));
+            lock (_gate)
+            {
+                return _events.Count;
+            }
         }
     }
 
@@ -144,13 +152,13 @@ public sealed class OtpAbuseLimiter
 
     private List<DateTimeOffset> Prune(string key, DateTimeOffset now, TimeSpan window)
     {
-        if (!_events.TryGetValue(key, out var events))
+        if (!_events.TryGetValue(key, out var bucket))
         {
             return new List<DateTimeOffset>();
         }
 
-        events.RemoveAll(at => now - at >= window);
-        return events;
+        bucket.Events.RemoveAll(at => now - at >= window);
+        return bucket.Events;
     }
 
     private void SweepExpired(DateTimeOffset now)
@@ -163,9 +171,9 @@ public sealed class OtpAbuseLimiter
         _nextSweepAt = now + MaxSweepInterval;
 
         var empty = new List<string>();
-        foreach (var (key, events) in _events)
+        foreach (var (key, bucket) in _events)
         {
-            if (events.Count == 0)
+            if (bucket.Events.Count == 0 || now - bucket.Events[^1] >= bucket.Window)
             {
                 empty.Add(key);
             }

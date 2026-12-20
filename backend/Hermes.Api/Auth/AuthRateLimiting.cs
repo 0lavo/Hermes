@@ -101,12 +101,12 @@ public sealed class RateLimitOptions
 
     // Pedidos de OTP por IP (issue #80): limite geral do middleware; os limites por conta/e-mail
     // e tentativas cumulativas vivem no OtpAbuseLimiter.
-    public AuthEndpointRateLimit OtpRequest { get; set; } = new(60, 300);
-    public AuthEndpointRateLimit OtpConfirm { get; set; } = new(60, 300);
+    public AuthEndpointRateLimit OtpRequest { get; set; } = new(120, 300);
+    public AuthEndpointRateLimit OtpConfirm { get; set; } = new(180, 300);
     public AuthEndpointRateLimit OtpIssueAccount { get; set; } = new(5, 900);
-    public AuthEndpointRateLimit OtpIssueIp { get; set; } = new(20, 900);
+    public AuthEndpointRateLimit OtpIssueIp { get; set; } = new(120, 900);
     public AuthEndpointRateLimit OtpVerifyFailuresAccount { get; set; } = new(10, 900);
-    public AuthEndpointRateLimit OtpVerifyFailuresIp { get; set; } = new(30, 900);
+    public AuthEndpointRateLimit OtpVerifyFailuresIp { get; set; } = new(180, 900);
 
     // Segundos mínimos entre códigos para a mesma conta/e-mail (0 desliga).
     public int OtpResendSeconds { get; set; } = 60;

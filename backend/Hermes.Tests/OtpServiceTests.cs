@@ -29,7 +29,7 @@ public class OtpServiceTests
                 .UseInMemoryDatabase($"otp-unit-{Guid.NewGuid()}")
                 .Options);
         var time = new TestTimeProvider();
-        var service = new OtpService(db, time, Options.Create(options));
+        var service = new OtpService(db, time, Options.Create(options), new RevokedTokenNotifier());
         return (service, db, time, options);
     }
 

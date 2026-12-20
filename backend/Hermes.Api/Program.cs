@@ -49,6 +49,8 @@ if (!builder.Environment.IsEnvironment("Testing")
 
 builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddScoped<IOtpDelivery, OtpDeliveryService>();
+builder.Services.AddSingleton<OtpRequestQueue>();
+builder.Services.AddHostedService(services => services.GetRequiredService<OtpRequestQueue>());
 builder.Services.AddSingleton<RevokedTokenNotifier>();
 builder.Services.AddScoped<ITokenRevocationService, TokenRevocationService>();
 
@@ -57,6 +59,10 @@ if (string.IsNullOrWhiteSpace(jwt.Key) || jwt.Key.Length < 32)
 {
     throw new InvalidOperationException(
         "Jwt:Key em falta ou com menos de 32 caracteres. Em produção definir a variável de ambiente Jwt__Key.");
+}
+if (string.Equals(jwt.Key, otpOptions.HmacKey, StringComparison.Ordinal))
+{
+    throw new InvalidOperationException("Otp:HmacKey tem de ser diferente de Jwt:Key.");
 }
 
 builder.Services
@@ -90,9 +96,6 @@ builder.Services
             },
             OnTokenValidated = async context =>
             {
-                // Revogação após reset de palavra-passe: compara o claim iat (precisão de
-                // segundos) com User.TokensValidAfterUtc truncado a segundos. Cobre REST e o
-                // handshake do SignalR.
                 var userId = context.Principal?.GetUserId();
                 if (userId is null)
                 {
@@ -102,9 +105,9 @@ builder.Services
 
                 var revocation = context.HttpContext.RequestServices
                     .GetRequiredService<ITokenRevocationService>();
-                var issuedAt = JwtTokenClaims.GetIssuedAt(context.Principal);
+                var version = JwtTokenClaims.GetPasswordVersion(context.Principal);
                 if (await revocation.IsTokenRevokedAsync(
-                        userId.Value, issuedAt, context.HttpContext.RequestAborted))
+                        userId.Value, version, context.HttpContext.RequestAborted))
                 {
                     context.Fail("Token revogado.");
                 }

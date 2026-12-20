@@ -81,6 +81,15 @@ public class EmailSenderTests
     };
 
     [Fact]
+    public void Resend_RecusaUrlSemHttps()
+    {
+        var options = Options();
+        options.Resend.BaseUrl = "http://resend.example.test";
+        Assert.Contains("HTTPS", Assert.Throws<InvalidOperationException>(
+            () => EmailConfiguration.EnsureValidResend(options)).Message);
+    }
+
+    [Fact]
     public async Task Resend_EnviaPedidoCorretoComAutenticacaoETexto()
     {
         var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
@@ -226,8 +235,13 @@ public class EmailSenderTests
             "Se o e-mail existir, receberás um código para redefinires a palavra-passe.",
             (await response.Content.ReadFromJsonAsync<MessageResponse>())!.Message);
 
-        var sent = factory.Email.LastFor(email, OtpPurpose.PasswordReset);
-        Assert.NotNull(sent);
+        var sent = await factory.Email.WaitForSendAsync(email, OtpPurpose.PasswordReset);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!factory.Logs.Messages.Any(m => m.Contains("Falha ao emitir/enviar código OTP")))
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+
         var logs = factory.Logs.Messages;
         Assert.Contains(logs, m => m.Contains("Falha ao emitir/enviar código OTP"));
         Assert.Contains(logs, m => m.Contains(EmailMasking.Mask(email)));
