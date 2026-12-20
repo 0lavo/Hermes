@@ -15,11 +15,9 @@ import { useRoomQuestions } from '@/composables/useRoomQuestions'
 import { QUESTION_MAX_LENGTH } from '@/questions/questionRules'
 import { getRoomDetails, type RoomDetails } from '@/services/roomService'
 import { useRoomLiveSync } from '@/composables/useRoomLiveSync'
-import { useAuthStore } from '@/stores/auth'
 
 const { code } = defineProps<{ code: string }>()
 const router = useRouter()
-const auth = useAuthStore()
 const draft = ref('')
 const room = ref<RoomDetails | null>(null)
 const roomError = ref('')
@@ -50,18 +48,14 @@ function isCurrentRoom() {
   return !disposed && !leaving && route.name === 'student-room' && route.params.code === code
 }
 
-async function redirect(name: 'login' | 'MyRooms' | 'session-ended') {
+async function redirect(name: 'MyRooms' | 'session-ended') {
   if (!isCurrentRoom()) return
   leaving = true
-  if (name === 'login') auth.logout()
   await router.replace({ name })
 }
 
 function handleAccessStatus(status: number | null) {
   switch (status) {
-    case 401:
-      void redirect('login')
-      return true
     case 403:
     case 404:
       void redirect('MyRooms')

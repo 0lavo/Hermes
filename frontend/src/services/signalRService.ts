@@ -60,12 +60,16 @@ function createRoomConnection(): HubConnection {
     .configureLogging(LogLevel.Warning)
     .build()
 
-  current.onreconnecting(() => {
-    if (connection !== current) return
+  function handleConnectionLoss() {
+    if (connection !== current || !token || auth.token !== token) return
 
     needsRecovery = true
     recoveryVersion++
-  })
+    // O SignalR também fecha por falhas de transporte. Confirmar a sessão via REST.
+    void auth.revalidateSession()
+  }
+
+  current.onreconnecting(handleConnectionLoss)
 
   current.onreconnected(() => {
     if (connection !== current) return
@@ -79,12 +83,7 @@ function createRoomConnection(): HubConnection {
     })
   })
 
-  current.onclose(() => {
-    if (connection !== current) return
-
-    needsRecovery = true
-    recoveryVersion++
-  })
+  current.onclose(handleConnectionLoss)
 
   current.on('SessionEnded', (event: SessionEndedEvent) => {
     if (connection !== current) return
@@ -144,7 +143,16 @@ async function ensureConnected(): Promise<HubConnection> {
   const current = (connection ??= createRoomConnection())
 
   if (current.state === HubConnectionState.Disconnected) {
-    await current.start()
+    const token = auth.token
+    try {
+      await current.start()
+    } catch (error) {
+      // Uma negociação inicial rejeitada pode chegar sem o estado HTTP original.
+      if (connection === current && token && auth.token === token) {
+        void auth.revalidateSession()
+      }
+      throw error
+    }
   } else if (current.state !== HubConnectionState.Connected) {
     throw new Error('A ligação SignalR está em transição.')
   }
