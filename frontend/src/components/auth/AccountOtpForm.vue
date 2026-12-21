@@ -48,7 +48,7 @@ const showsCode = computed(() => isConfirmation || !!destination.value)
 const requestLabel = computed(() => {
   if (pending.value === 'request') return 'A pedir código…'
   if (resendSeconds.value) return `Pedir código em ${resendSeconds.value}s`
-  return notice.value ? 'Reenviar código' : 'Pedir código'
+  return resendAfter.value ? 'Reenviar código' : 'Pedir código'
 })
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -153,12 +153,14 @@ async function sendCode() {
   }
 
   pending.value = 'request'
+  notice.value = ''
+  clearCredentials()
   try {
-    const response = await requestCode(address, request.signal)
+    await requestCode(address, request.signal)
     if (request.signal.aborted) return
     const advance = !showsCode.value
     destination.value = address
-    notice.value = response.message
+    notice.value = 'Pedido recebido. Consulta a tua caixa de correio para veres se recebeste um código.'
     now.value = Date.now()
     resendAfter.value = now.value + resendDelaySeconds * 1000
     if (advance) {
@@ -210,7 +212,10 @@ async function verifyCode() {
     auth.loginNotice = response.message
     await router.replace({ name: 'login' })
   } catch (error) {
-    if (!request.signal.aborted) showFailure(error, 'verify')
+    if (!request.signal.aborted) {
+      clearCredentials()
+      showFailure(error, 'verify')
+    }
   } finally {
     pending.value = null
   }
@@ -229,6 +234,11 @@ async function verifyCode() {
         <h1 ref="heading" tabindex="-1" class="mb-6 text-[26px] font-bold tracking-tight text-ink">
           {{ isConfirmation ? 'Confirmar e-mail' : showsCode ? 'Redefinir palavra-passe' : 'Recuperar palavra-passe' }}
         </h1>
+
+        <p class="mb-5 text-sm text-muted">
+          Cada código é válido durante 10 minutos. Aguarda {{ resendDelaySeconds }} segundos entre
+          pedidos e utiliza o código mais recente que receberes.
+        </p>
 
         <p role="status" :class="notice ? 'mb-5 rounded-lg bg-biro-soft p-3 text-sm text-ink' : 'sr-only'">
           {{ notice }}

@@ -16,6 +16,7 @@ const email = 'teste@hermes.pt'
 const password = 'uma-password'
 const otp = '012345'
 const issuedMessage = 'Se o e-mail existir, receberás um código.'
+const requestNotice = 'Pedido recebido. Consulta a tua caixa de correio para veres se recebeste um código.'
 const user = { id: 1, name: 'Utilizador Teste', email }
 const adapter = vi.fn<(config: InternalAxiosRequestConfig) => Promise<AxiosResponse>>()
 const defaultAdapter = api.defaults.adapter
@@ -81,6 +82,7 @@ afterEach(() => {
   api.defaults.adapter = defaultAdapter
   document.documentElement.classList.remove('dark')
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.useRealTimers()
 })
 
@@ -123,6 +125,7 @@ describe('Confirmação de e-mail', () => {
     await flushPromises()
     expect(adapter.mock.calls[1]?.[0].url).toBe('/auth/email/request')
     expect(bodyAt(1)).toEqual({ email })
+    expect(wrapper.get('[role="status"]').text()).toBe(requestNotice)
 
     respond(200, { message: 'E-mail confirmado. Já podes entrar.' })
     await wrapper.get('[autocomplete="one-time-code"]').setValue(otp)
@@ -136,6 +139,9 @@ describe('Confirmação de e-mail', () => {
 
   it('permite usar um código já recebido ao abrir diretamente a vista', async () => {
     const wrapper = await open('/verify-email')
+    expect(wrapper.text()).toContain('10 minutos')
+    expect(wrapper.text()).toContain('60 segundos')
+    expect(wrapper.text()).toContain('código mais recente')
     await wrapper.get('[autocomplete="email"]').setValue(email)
     const code = wrapper.get('[autocomplete="one-time-code"]')
     expect(code.attributes('type')).toBe('text')
@@ -152,6 +158,7 @@ describe('Confirmação de e-mail', () => {
     await submit(wrapper)
     expect(wrapper.text()).toContain('Código inválido ou expirado.')
     expect(wrapper.get('[role="alert"]').text()).toContain('pede outro')
+    expect(wrapper.get<HTMLInputElement>('[autocomplete="one-time-code"]').element.value).toBe('')
     expect(router.currentRoute.value.name).toBe('verify-email')
   })
 
@@ -169,6 +176,7 @@ describe('Confirmação de e-mail', () => {
 
     await vi.advanceTimersByTimeAsync(5000)
     respond(200, { message: 'E-mail confirmado.' })
+    await wrapper.get('[autocomplete="one-time-code"]').setValue(otp)
     await submit(wrapper)
     expect(router.currentRoute.value.name).toBe('login')
   })
@@ -181,7 +189,10 @@ describe('Recuperação de palavra-passe', () => {
     await flushPromises()
     await requestPasswordCode(wrapper)
 
-    expect(wrapper.get('[role="status"]').text()).toBe(issuedMessage)
+    expect(wrapper.get('[role="status"]').text()).toBe(requestNotice)
+    expect(wrapper.text()).toContain('10 minutos')
+    expect(wrapper.text()).toContain('60 segundos')
+    expect(wrapper.text()).toContain('código mais recente')
     expect(adapter.mock.calls[0]?.[0].url).toBe('/auth/password/request')
     const [newPassword, confirmation] = wrapper.findAll('[autocomplete="new-password"]')
     await wrapper.get('[autocomplete="one-time-code"]').setValue(otp)
@@ -211,18 +222,27 @@ describe('Recuperação de palavra-passe', () => {
     expect(button(wrapper, 'Pedir código em 60s').attributes('disabled')).toBeDefined()
     await vi.advanceTimersByTimeAsync(60_000)
 
+    const code = wrapper.get<HTMLInputElement>('[autocomplete="one-time-code"]')
+    const passwords = wrapper.findAll<HTMLInputElement>('[autocomplete="new-password"]')
+    for (const input of [code, ...passwords]) await input.setValue(input === code ? otp : password)
+
     respond(429, { message: 'Demasiados pedidos.' }, { 'retry-after': '5' })
     await button(wrapper, 'Reenviar código').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('Aguarda 5s')
     expect(button(wrapper, 'Pedir código em 5s').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[role="status"]').text()).toBe('')
+    for (const input of [code, ...passwords]) expect(input.element.value).toBe('')
 
     await vi.advanceTimersByTimeAsync(5000)
+    for (const input of [code, ...passwords]) await input.setValue(input === code ? otp : password)
     respond(202, { message: issuedMessage })
     await button(wrapper, 'Reenviar código').trigger('click')
     await flushPromises()
     expect(adapter).toHaveBeenCalledTimes(3)
-    expect(wrapper.get('[role="status"]').text()).toBe(issuedMessage)
+    expect(wrapper.get('[role="status"]').text()).toBe(requestNotice)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    for (const input of [code, ...passwords]) expect(input.element.value).toBe('')
   })
 
   it('distingue erros de validação da API e indisponibilidade, permitindo repetir', async () => {
@@ -237,7 +257,23 @@ describe('Recuperação de palavra-passe', () => {
     await submit(wrapper)
     expect(wrapper.get('[role="alert"]').text()).toContain('Não foi possível pedir o código.')
     await requestPasswordCode(wrapper)
-    expect(wrapper.get('[role="status"]').text()).toBe(issuedMessage)
+    expect(wrapper.get('[role="status"]').text()).toBe(requestNotice)
+  })
+
+  it('limpa o código e ambas as palavras-passe após falhar o reset', async () => {
+    const wrapper = await open('/forgot-password')
+    await requestPasswordCode(wrapper)
+    const code = wrapper.get<HTMLInputElement>('[autocomplete="one-time-code"]')
+    const passwords = wrapper.findAll<HTMLInputElement>('[autocomplete="new-password"]')
+    await code.setValue(otp)
+    for (const input of passwords) await input.setValue(password)
+
+    respond(400, { message: 'Código inválido ou expirado.' })
+    await submit(wrapper)
+    expect(code.attributes('aria-invalid')).toBe('true')
+    expect(document.activeElement).toBe(code.element)
+    for (const input of [code, ...passwords]) expect(input.element.value).toBe('')
+    expectNoStoredCredentials()
   })
 
   it('limpa o código e a palavra-passe ao mudar o e-mail', async () => {
@@ -290,6 +326,75 @@ describe('Recuperação de palavra-passe', () => {
 })
 
 describe('Respostas de autenticação', () => {
+  it('inicializa o GSI uma vez e encaminha credenciais só para a vista ativa', async () => {
+    vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'hermes-test-client')
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      disconnect() {}
+    })
+    const script = document.createElement('script')
+    script.src = 'https://accounts.google.com/gsi/client'
+    document.head.append(script)
+    const clientWidth = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(320)
+
+    try {
+      const wrapper = await open('/login')
+      const firstButton = wrapper.getComponent(GoogleLoginButton)
+      await router.push('/register')
+      await flushPromises()
+      const registerButton = wrapper.getComponent(GoogleLoginButton)
+
+      type GoogleId = NonNullable<Window['google']>['accounts']['id']
+      const initialize = vi.fn<GoogleId['initialize']>()
+      const renderButton = vi.fn<GoogleId['renderButton']>()
+      vi.stubGlobal('google', { accounts: { id: { initialize, renderButton } } })
+      script.dispatchEvent(new Event('load'))
+      expect(initialize).toHaveBeenCalledOnce()
+      expect(renderButton).toHaveBeenCalledExactlyOnceWith(
+        registerButton.element.firstElementChild,
+        expect.objectContaining({ width: 320 }),
+      )
+      const { callback, client_id } = initialize.mock.calls[0]![0]
+      expect(client_id).toBe('hermes-test-client')
+      callback({})
+      expect(adapter).not.toHaveBeenCalled()
+
+      respond(409, { message: 'Erro Google no Registo.' })
+      callback({ credential: 'register-token' })
+      await flushPromises()
+      expect(bodyAt(0)).toEqual({ idToken: 'register-token' })
+      expect(wrapper.get('[role="alert"]').text()).toBe('Erro Google no Registo.')
+      expect(firstButton.emitted('credential')).toBeUndefined()
+      expect(registerButton.emitted('credential')).toEqual([['register-token']])
+
+      await router.push('/login')
+      await flushPromises()
+      respond(401, { message: 'Erro Google no Login.' })
+      callback({ credential: 'login-token' })
+      await flushPromises()
+      expect(bodyAt(1)).toEqual({ idToken: 'login-token' })
+      expect(wrapper.get('[role="alert"]').text()).toBe('Erro Google no Login.')
+      expect(registerButton.emitted('credential')).toEqual([['register-token']])
+      expect(initialize).toHaveBeenCalledOnce()
+
+      const lastButton = wrapper.getComponent(GoogleLoginButton)
+      expect(renderButton).toHaveBeenCalledTimes(2)
+      expect(renderButton).toHaveBeenLastCalledWith(
+        lastButton.element.firstElementChild,
+        expect.objectContaining({ width: 320 }),
+      )
+      await router.push('/forgot-password')
+      await flushPromises()
+      callback({ credential: 'inactive-token' })
+      await flushPromises()
+      expect(lastButton.emitted('credential')).toEqual([['login-token']])
+      expect(adapter).toHaveBeenCalledTimes(2)
+    } finally {
+      clientWidth.mockRestore()
+      script.remove()
+    }
+  })
+
   it('usa o seletor de tema nas vistas de OTP', async () => {
     const wrapper = await open('/verify-email')
     await wrapper.get('button[aria-label="Ativar modo escuro"]').trigger('click')
