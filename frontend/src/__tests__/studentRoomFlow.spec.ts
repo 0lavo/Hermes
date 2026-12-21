@@ -390,17 +390,26 @@ describe('Student classroom navigation', () => {
     expect(joinRoom).not.toHaveBeenCalled()
   })
 
-  it.each([[401, 'login'], [403, 'MyRooms'], [404, 'MyRooms']])(
+  it.each([403, 404])(
     'redirects an invalid classroom access (%s) without joining',
-    async (status, route) => {
+    async (status) => {
       vi.mocked(getRoomDetails).mockRejectedValueOnce({ isAxiosError: true, response: { status } })
       await openRoom(code)
-      expect(router.currentRoute.value.name).toBe(route)
+      expect(router.currentRoute.value.name).toBe('MyRooms')
       expect(joinRoomGroup).not.toHaveBeenCalled()
       expect(joinRoom).not.toHaveBeenCalled()
       expect(getQuestions).not.toHaveBeenCalled()
     },
   )
+
+  it('keeps the active session when a classroom request rejects without invalidating its JWT', async () => {
+    vi.mocked(getRoomDetails).mockRejectedValueOnce({ isAxiosError: true, response: { status: 401 } })
+    await openRoom(code)
+
+    expect(router.currentRoute.value.name).toBe('student-room')
+    expect(auth.logout).not.toHaveBeenCalled()
+    expect(joinRoomGroup).not.toHaveBeenCalled()
+  })
 
   it('moves an answered question below pending questions on a hub event and preserves its author and votes', async () => {
     await openRoom(code)

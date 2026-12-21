@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
@@ -20,6 +20,13 @@ const authStore = useAuthStore()
 
 const isLoading = ref(false)
 const errorMessage = ref('')
+const request = new AbortController()
+
+onBeforeUnmount(() => {
+  request.abort()
+  password.value = ''
+  confirmPassword.value = ''
+})
 
 async function handleRegister() {
   if (isLoading.value) return
@@ -32,24 +39,28 @@ async function handleRegister() {
     return
   }
 
-  // O backend exige pelo menos 8 caracteres
-  if (password.value.length < 8) {
-    errorMessage.value = 'A palavra-passe deve ter pelo menos 8 caracteres.'
+  if (!password.value.trim() || password.value.length < 8 || password.value.length > 100) {
+    errorMessage.value = 'A palavra-passe deve ter entre 8 e 100 caracteres.'
     return
   }
 
   isLoading.value = true
+  const submittedEmail = email.value.trim()
 
   try {
     const response = await register({
       name: name.value.trim(),
-      email: email.value.trim(),
+      email: submittedEmail,
       password: password.value,
-    })
+    }, request.signal)
 
-    authStore.setSession(response)
-    await router.push({ name: 'MyRooms' })
+    if (request.signal.aborted) return
+    password.value = ''
+    confirmPassword.value = ''
+    authStore.pendingEmailConfirmation = { email: submittedEmail, registrationMessage: response.message }
+    await router.push({ name: 'verify-email' })
   } catch (error) {
+    if (request.signal.aborted) return
     if (axios.isAxiosError<{ message?: string }>(error)) {
       errorMessage.value =
         error.response?.data?.message ??
@@ -69,11 +80,13 @@ async function handleGoogleCredential(idToken: string) {
   isLoading.value = true
 
   try {
-    const response = await loginWithGoogle(idToken)
+    const response = await loginWithGoogle(idToken, request.signal)
 
+    if (request.signal.aborted) return
     authStore.setSession(response)
     await router.push({ name: 'MyRooms' })
   } catch (error) {
+    if (request.signal.aborted) return
     if (axios.isAxiosError<{ message?: string }>(error)) {
       errorMessage.value =
         error.response?.data?.message ??
@@ -115,6 +128,8 @@ async function handleGoogleCredential(idToken: string) {
             type="email"
             label="Email"
             placeholder="exemplo@email.com"
+            autocomplete="email"
+            :maxlength="256"
             required
           />
 

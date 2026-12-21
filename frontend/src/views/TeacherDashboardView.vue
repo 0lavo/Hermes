@@ -12,11 +12,9 @@ import ThemeToggle from '@/components/ui/ThemeToggle.vue'
 import { useRoomQuestions } from '@/composables/useRoomQuestions'
 import { endRoom, getRoomDetails, type RoomDetails } from '@/services/roomService'
 import { useRoomLiveSync } from '@/composables/useRoomLiveSync'
-import { useAuthStore } from '@/stores/auth'
 
 const { code } = defineProps<{ code: string }>()
 const router = useRouter()
-const auth = useAuthStore()
 const room = ref<RoomDetails>()
 const detailsController = new AbortController()
 const roomError = ref('')
@@ -65,11 +63,7 @@ function showUnavailableRoom() {
 
 function handleAccessStatus(status: number | null) {
   if (!isCurrentRoom()) return
-  if (status === 401) {
-    leaving.value = true
-    auth.logout()
-    void router.replace({ name: 'login' })
-  } else if (status === 403 || status === 404) {
+  if (status === 403 || status === 404) {
     showUnavailableRoom()
   }
 }
@@ -79,7 +73,7 @@ watch(loadStatus, (status) => {
   else handleAccessStatus(status)
 })
 watch(actionStatus, (status) => {
-  if (status === 401 || status === 403) handleAccessStatus(status)
+  if (status === 403) handleAccessStatus(status)
 })
 
 async function checkRoom() {
@@ -105,7 +99,7 @@ async function checkRoom() {
   } catch (error) {
     if (!isCurrentRoom()) return false
     const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
-    if (status === 401 || status === 403 || status === 404) handleAccessStatus(status)
+    if (status === 403 || status === 404) handleAccessStatus(status)
     else roomError.value = 'Could not verify the classroom. Please try again.'
     return false
   }

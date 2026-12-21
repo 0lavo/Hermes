@@ -1,38 +1,7 @@
 
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue'
-
-interface GoogleCredentialResponse {
-  credential?: string
-}
-
-interface GoogleId {
-  initialize: (config: {
-    client_id: string
-    callback: (response: GoogleCredentialResponse) => void
-  }) => void
-
-  renderButton: (
-    element: HTMLElement,
-    options: {
-      theme: string
-      size: string
-      text: string
-      shape: string
-      width: number
-    },
-  ) => void
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts: {
-        id: GoogleId
-      }
-    }
-  }
-}
+import { activateGoogleIdentity } from '@/services/googleIdentity'
 
 const emit = defineEmits<{
   credential: [idToken: string]
@@ -42,6 +11,7 @@ const buttonContainer = ref<HTMLElement | null>(null)
 
 let resizeObserver: ResizeObserver | null = null
 let lastRenderedWidth = 0
+let deactivateGoogleIdentity: (() => void) | undefined
 
 function renderGoogleButton() {
   const container = buttonContainer.value
@@ -69,19 +39,9 @@ function renderGoogleButton() {
 }
 
 function initializeGoogle() {
-  const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID
-  const googleId = window.google?.accounts.id
-
-  if (!clientId || !googleId || !buttonContainer.value) return
-
-  googleId.initialize({
-    client_id: clientId,
-    callback: (response) => {
-      if (response.credential) {
-        emit('credential', response.credential)
-      }
-    },
-  })
+  if (!buttonContainer.value) return
+  deactivateGoogleIdentity = activateGoogleIdentity((credential) => emit('credential', credential))
+  if (!deactivateGoogleIdentity) return
 
   // Observa alterações de largura do contentor
   resizeObserver = new ResizeObserver(() => {
@@ -108,6 +68,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  deactivateGoogleIdentity?.()
   resizeObserver?.disconnect()
   script?.removeEventListener('load', initializeGoogle)
 })

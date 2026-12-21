@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import axios from 'axios'
 
 import BaseModal from '@/components/ui/BaseModal.vue'
@@ -8,7 +7,6 @@ import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { getRateLimitInfo } from '@/services/api'
 import { joinRoom, type JoinedRoom } from '@/services/roomService'
-import { useAuthStore } from '@/stores/auth'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -26,9 +24,6 @@ const emit = defineEmits<{
   (e: 'joined', data: { code: string; anonymous: boolean }): void
   (e: 'session-unavailable'): void
 }>()
-
-const router = useRouter()
-const authStore = useAuthStore()
 
 const code = ref('')
 const anonymous = ref<boolean | null>(null)
@@ -102,10 +97,6 @@ async function handleSubmit() {
     switch (error.response?.status) {
       case 400:
         serverError.value = 'Os dados enviados são inválidos.'
-        break
-      case 401:
-        authStore.logout()
-        await router.replace('/login')
         break
       case 403:
         serverError.value = 'O dono da sala não pode entrar como participante.'

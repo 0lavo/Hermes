@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { HubConnectionState } from '@microsoft/signalr'
+import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
+import { flushPromises } from '@vue/test-utils'
+import { deferred } from './deferred'
 
 import { api } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -24,6 +27,8 @@ type EventHandler = (event: EventPayload) => void
 const withUrl = vi.fn<
   (url: string, options: { accessTokenFactory: () => string }) => void
 >()
+const withAutomaticReconnect = vi.fn<() => void>()
+const validate = vi.fn<AxiosAdapter>()
 
 let hub: ReturnType<typeof createMockConnection>
 
@@ -45,6 +50,7 @@ vi.mock('@microsoft/signalr', async (importOriginal) => {
       }
 
       withAutomaticReconnect() {
+        withAutomaticReconnect()
         return this
       }
 
@@ -72,6 +78,7 @@ function createMockConnection() {
 
     stop: vi.fn<() => Promise<void>>(async () => {
       current.state = HubConnectionState.Disconnected
+      current.onclose.mock.calls[0]?.[0]()
     }),
 
     invoke: vi
@@ -125,8 +132,15 @@ const testUser = {
   email: 'teste@hermes.pt',
 }
 
+function unauthorized(config: InternalAxiosRequestConfig) {
+  return new AxiosError(undefined, undefined, config, undefined, {
+    config, status: 401, statusText: '', data: {}, headers: {},
+  })
+}
+
 describe('Serviço SignalR', () => {
   const originalBaseUrl = api.defaults.baseURL
+  const originalAdapter = api.defaults.adapter
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -137,6 +151,10 @@ describe('Serviço SignalR', () => {
     hub = createMockConnection()
 
     api.defaults.baseURL = 'http://localhost:5187/api'
+    validate.mockReset().mockImplementation(async (config) => ({
+      config, status: 200, statusText: '', data: testUser, headers: {},
+    }))
+    api.defaults.adapter = validate
 
     useAuthStore().setSession({
       user: testUser,
@@ -148,6 +166,7 @@ describe('Serviço SignalR', () => {
     await disconnect()
 
     api.defaults.baseURL = originalBaseUrl
+    api.defaults.adapter = originalAdapter
     sessionStorage.clear()
   })
 
@@ -155,6 +174,7 @@ describe('Serviço SignalR', () => {
     await connect()
 
     expect(hub.start).toHaveBeenCalledOnce()
+    expect(withAutomaticReconnect).toHaveBeenCalledOnce()
 
     expect(withUrl).toHaveBeenCalledWith(
       'http://localhost:5187/hubs/rooms',
@@ -204,6 +224,17 @@ describe('Serviço SignalR', () => {
     expect(getConnectionState()).toBe(
       HubConnectionState.Connected,
     )
+  })
+
+  it('valida o JWT após uma falha de negociação e termina a sessão se /auth/me o rejeitar', async () => {
+    hub.start.mockRejectedValueOnce(new Error('Failed to complete negotiation with the server'))
+    validate.mockImplementationOnce(async (config) => { throw unauthorized(config) })
+
+    await expect(connect()).rejects.toThrow('Failed to complete negotiation')
+    await flushPromises()
+
+    expect(validate.mock.calls[0]?.[0].url).toBe('/auth/me')
+    expect(useAuthStore().token).toBeNull()
   })
 
   it('entra no grupo de uma sala', async () => {
@@ -297,11 +328,15 @@ describe('Serviço SignalR', () => {
     await joinRoomGroup('123456')
 
     hub.invoke.mockClear()
+    validate.mockRejectedValueOnce(new AxiosError('Network Error', AxiosError.ERR_NETWORK))
 
     simulateReconnect()
 
     await connect()
+    await flushPromises()
 
+    expect(validate).toHaveBeenCalledOnce()
+    expect(useAuthStore().isAuthenticated).toBe(true)
     expect(hub.invoke).toHaveBeenCalledTimes(2)
 
     expect(hub.invoke).toHaveBeenCalledWith(
@@ -313,6 +348,43 @@ describe('Serviço SignalR', () => {
       'JoinRoom',
       '123456',
     )
+  })
+
+  it('valida o JWT no fecho da ligação, mesmo sem uma tentativa de reconexão', async () => {
+    await connect()
+    validate.mockImplementationOnce(async (config) => { throw unauthorized(config) })
+
+    hub.state = HubConnectionState.Disconnected
+    hub.onclose.mock.calls[0]?.[0]()
+    await flushPromises()
+
+    expect(validate).toHaveBeenCalledOnce()
+    expect(validate.mock.calls[0]?.[0].headers.get('Authorization')).toBe('Bearer token-teste')
+    expect(useAuthStore().token).toBeNull()
+  })
+
+  it('partilha a validação de reconexão e fecho e ignora o 401 após substituir o JWT', async () => {
+    await connect()
+    const started = deferred<InternalAxiosRequestConfig>()
+    const response = deferred<AxiosResponse>()
+    validate.mockImplementationOnce((config) => {
+      started.resolve(config)
+      return response.promise
+    })
+
+    hub.state = HubConnectionState.Reconnecting
+    hub.onreconnecting.mock.calls[0]?.[0]()
+    const config = await started.promise
+    hub.state = HubConnectionState.Disconnected
+    hub.onclose.mock.calls[0]?.[0]()
+
+    useAuthStore().setSession({ token: 'jwt-novo', user: { ...testUser, id: 2 } })
+    response.reject(unauthorized(config))
+    await flushPromises()
+
+    expect(validate).toHaveBeenCalledOnce()
+    expect(useAuthStore().token).toBe('jwt-novo')
+    expect(useAuthStore().user?.id).toBe(2)
   })
 
   it('notifica os subscritores após recuperar um grupo', async () => {
@@ -392,6 +464,7 @@ describe('Serviço SignalR', () => {
     await disconnect()
 
     expect(hub.stop).toHaveBeenCalledOnce()
+    expect(validate).not.toHaveBeenCalled()
 
     expect(getConnectionState()).toBe(
       HubConnectionState.Disconnected,

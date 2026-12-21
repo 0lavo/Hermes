@@ -7,54 +7,75 @@ export const useAuthStore = defineStore('auth', () => {
   // Estado da autenticação
   const token = ref<string | null>(sessionStorage.getItem('hermes_token'))
   const user = ref<AuthUser | null>(null)
+  // Informação de passagem entre vistas, consumida ao abrir o destino.
+  const pendingEmailConfirmation = ref<{ email: string; registrationMessage?: string } | null>(null)
+  const loginNotice = ref('')
+  let validation: { token: string; promise: Promise<void> } | undefined
 
   // Verifica se existe um token
   const isAuthenticated = computed(() => token.value !== null && user.value !== null)
 
-  // Guarda os dados recebidos após Login/Registo
+  // Guarda os dados recebidos após autenticação local ou Google.
   function setSession(data: AuthResponse) {
+    validation = undefined
     token.value = data.token
     user.value = data.user
 
     sessionStorage.setItem('hermes_token', data.token)
   }
 
-  async function restoreSession() {
-    if (!token.value) {
-      user.value = null
-      return
-    }
+  function revalidateSession(): Promise<void> {
+    const checkedToken = token.value
+    if (!checkedToken) return Promise.resolve()
+    if (validation?.token === checkedToken) return validation.promise
 
-    if (user.value) return
+    const promise = getCurrentUser(checkedToken)
+      .then((checkedUser) => {
+        if (validation?.promise === promise && token.value === checkedToken) {
+          user.value = checkedUser
+        }
+      })
+      .catch((error: unknown) => {
+        if (validation?.promise === promise &&
+          axios.isAxiosError(error) && error.response?.status === 401) {
+          invalidateSession(checkedToken)
+        }
+      })
+      .finally(() => {
+        if (validation?.promise === promise) validation = undefined
+      })
 
-    try {
-      user.value = await getCurrentUser()
-    } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 401) {
-        // JWT rejeitado pelo backend
-        logout()
-      }
-
-      // Outros erros: manter o token para tentar novamente.
-      // Como user continua null, a rota privada fica bloqueada.
-    }
+    validation = { token: checkedToken, promise }
+    return promise
   }
 
+  async function restoreSession() {
+    if (!user.value) await revalidateSession()
+  }
 
   // Termina a sessão localmente
   function logout() {
+    validation = undefined
     token.value = null
     user.value = null
 
     sessionStorage.removeItem('hermes_token')
   }
 
+  function invalidateSession(rejectedToken: string) {
+    if (token.value === rejectedToken) logout()
+  }
+
   return {
     token,
     user,
     isAuthenticated,
+    pendingEmailConfirmation,
+    loginNotice,
     setSession,
     logout,
+    invalidateSession,
     restoreSession,
+    revalidateSession,
   }
 })

@@ -3,25 +3,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import JoinRoomModal from '@/components/rooms/JoinRoomModal.vue'
 import { joinRoom } from '@/services/roomService'
 
-const { logoutSpy, replaceSpy } = vi.hoisted(() => ({
-  logoutSpy: vi.fn<() => void>(),
-  replaceSpy: vi.fn<(path: string) => void>(),
-}))
-
 vi.mock('@/services/roomService', () => ({
   joinRoom: vi.fn<typeof joinRoom>(),
-}))
-
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({
-    logout: logoutSpy,
-  }),
-}))
-
-vi.mock('vue-router', () => ({
-  useRouter: () => ({
-    replace: replaceSpy,
-  }),
 }))
 
 const mockedJoinRoom = vi.mocked(joinRoom)
@@ -190,7 +173,7 @@ describe('JoinRoomModal - US09', () => {
     expect(wrapper.emitted('joined')).toHaveLength(1)
   })
 
-  it('termina a sessão e redireciona para login quando recebe 401', async () => {
+  it('apresenta o erro de entrada se o 401 não invalidar a sessão no Axios', async () => {
     mockedJoinRoom.mockRejectedValue({
       isAxiosError: true,
       response: { status: 401 },
@@ -202,8 +185,7 @@ describe('JoinRoomModal - US09', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(logoutSpy).toHaveBeenCalledOnce()
-    expect(replaceSpy).toHaveBeenCalledWith('/login')
+    expect(wrapper.get('[role="alert"]').text()).toBe('Não foi possível entrar na sala. Tenta novamente.')
     expect(wrapper.emitted('joined')).toBeUndefined()
   })
 
