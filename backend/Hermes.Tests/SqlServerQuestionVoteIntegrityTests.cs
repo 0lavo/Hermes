@@ -165,6 +165,67 @@ public class SqlServerQuestionVoteIntegrityTests : IClassFixture<SqlServerHermes
         }
     }
 
+    // Remover a dúvida enquanto um aluno vota: a remoção responde sempre 204 e o resultado final
+    // é a dúvida removida e sem votos (o voto que entrou antes sai com a remoção; o que chega
+    // depois leva 404). Nunca fica uma dúvida removida com votos nem um 500.
+    [SqlServerFact]
+    public async Task RemoverEnquantoAlunoVota_AcabaSempreRemovidaSemVotos()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var voter = await _factory.NewUserClientAsync();
+
+        for (var round = 0; round < 10; round++)
+        {
+            var room = await owner.CreateActiveRoomAsync();
+            await author.JoinAsync(room.Code);
+            await voter.JoinAsync(room.Code);
+            var question = await author.CreateQuestionAsync(room.Code, $"Dúvida {round}");
+
+            var responses = await Task.WhenAll(
+                voter.PostAsync($"/api/questions/{question.Id}/votes", null),
+                owner.DeleteAsync($"/api/questions/{question.Id}"));
+            var (vote, remove) = (responses[0], responses[1]);
+
+            Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+            Assert.True(vote.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound);
+
+            await using var db = _factory.CreateDbContext();
+            var stored = await db.Questions.Include(q => q.Votes).SingleAsync(q => q.Id == question.Id);
+            Assert.Equal(QuestionStatus.Removed, stored.Status);
+            Assert.Empty(stored.Votes);
+        }
+    }
+
+    // Remover a dúvida enquanto o autor retira o único voto: os dois pedidos terminam sem 500,
+    // a remoção dá 204 e o estado final é sempre a dúvida removida e sem votos.
+    [SqlServerFact]
+    public async Task RemoverEDistituirOUnicoVotoEmParalelo_AcabaSempreRemovidaSemVotos()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+
+        for (var round = 0; round < 10; round++)
+        {
+            var room = await owner.CreateActiveRoomAsync();
+            await author.JoinAsync(room.Code);
+            var question = await author.CreateQuestionAsync(room.Code, $"Dúvida {round}");
+
+            var responses = await Task.WhenAll(
+                author.DeleteAsync($"/api/questions/{question.Id}/votes"),
+                owner.DeleteAsync($"/api/questions/{question.Id}"));
+            var (unvote, remove) = (responses[0], responses[1]);
+
+            Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
+            Assert.True(unvote.StatusCode is HttpStatusCode.OK or HttpStatusCode.NotFound);
+
+            await using var db = _factory.CreateDbContext();
+            var stored = await db.Questions.Include(q => q.Votes).SingleAsync(q => q.Id == question.Id);
+            Assert.Equal(QuestionStatus.Removed, stored.Status);
+            Assert.Empty(stored.Votes);
+        }
+    }
+
     // O voto e a resposta em paralelo: se o voto responder 200, tem de ficar contado na
     // dúvida respondida; se a resposta fechar primeiro, o voto recebe 409.
     [SqlServerFact]

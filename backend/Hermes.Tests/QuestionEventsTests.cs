@@ -87,6 +87,54 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
     }
 
     [Fact]
+    public async Task Delete_DoDono_AvisaASalaComQuestionRemoved()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var watcher = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code);
+        await watcher.JoinAsync(room.Code);
+        var question = await author.CreateQuestionAsync(room.Code, "Vai ser removida?");
+
+        await using var hub = await ConnectAsync(watcher, room.Code);
+        var removed = new TaskCompletionSource<RemovedPayload>();
+        hub.On<RemovedPayload>("QuestionRemoved", p => removed.TrySetResult(p));
+
+        (await owner.DeleteAsync($"/api/questions/{question.Id}")).EnsureSuccessStatusCode();
+
+        var payload = await removed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(question.Id, payload.Id);
+    }
+
+    [Fact]
+    public async Task Delete_Repetido_NaoEnviaOutroQuestionRemoved()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code);
+        var question = await author.CreateQuestionAsync(room.Code, "Só sai uma vez?");
+
+        await using var hub = await ConnectAsync(owner, room.Code);
+        var received = new TaskCompletionSource<RemovedPayload>();
+        var events = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        hub.On<RemovedPayload>("QuestionRemoved", p =>
+        {
+            events.Enqueue(p.Id);
+            received.TrySetResult(p);
+        });
+
+        (await owner.DeleteAsync($"/api/questions/{question.Id}")).EnsureSuccessStatusCode();
+        await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        (await owner.DeleteAsync($"/api/questions/{question.Id}")).EnsureSuccessStatusCode();
+
+        // Um evento do segundo DELETE chegaria antes da resposta desta invocação.
+        await hub.InvokeAsync("LeaveRoom", room.Code);
+        Assert.Equal(question.Id, Assert.Single(events));
+    }
+
+    [Fact]
     public async Task UpdateStatus_AvisaASalaComStatusAnswered()
     {
         var owner = await _factory.NewUserClientAsync();

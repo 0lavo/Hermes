@@ -6,7 +6,7 @@ Para decidir se o utilizador pode agir numa sala, usar o `IRoomAccessService` (`
 
 | Método | Quando usar | Resultados possíveis |
 |---|---|---|
-| `CheckOwnerAsync(código, userId)` | iniciar/encerrar sessão, marcar dúvida como respondida | `Allowed` (traz a sala), `RoomNotFound`, `NotOwner` |
+| `CheckOwnerAsync(código, userId)` | iniciar/encerrar sessão, marcar dúvida como respondida, remover dúvida | `Allowed` (traz a sala), `RoomNotFound`, `NotOwner` |
 | `CheckParticipantAsync(código, userId)` | submeter dúvida, votar | `Allowed` (traz a sessão ativa e o participante), `RoomNotFound`, `NoActiveSession`, `NotParticipant` |
 
 Resposta HTTP sugerida: `RoomNotFound` → 404, `NotOwner` e `NotParticipant` → 403, `NoActiveSession` → 409. O dono nunca é participante. Os códigos de sala têm 6 dígitos (ex.: `482913`).
