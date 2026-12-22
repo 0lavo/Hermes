@@ -308,7 +308,9 @@ describe('Student classroom navigation', () => {
     expect(identity.text()).toBe('Anonymous')
     expect(joinRoom).not.toHaveBeenCalled()
     vi.mocked(joinRoom).mockResolvedValue({ anonymous: false })
-    await button('Change').trigger('click')
+    const changeIdentity = wrapper.get('button[aria-label="Change identity (currently Anonymous)"]')
+    expect(changeIdentity.get('svg').attributes('aria-hidden')).toBe('true')
+    await changeIdentity.trigger('click')
     expect(wrapper.find('#join-room-code').exists()).toBe(false)
     expect(wrapper.findAll<HTMLInputElement>('input[type="radio"]')[1]!.element.checked).toBe(true)
     await wrapper.findAll('input[type="radio"]')[0]!.setValue()
@@ -317,7 +319,42 @@ describe('Student classroom navigation', () => {
 
     expect(joinRoom).toHaveBeenCalledExactlyOnceWith(code, false)
     expect(identity.text()).toBe('Visible')
+    expect(changeIdentity.attributes('aria-label')).toBe('Change identity (currently Visible)')
     expect(router.currentRoute.value.params.code).toBe(code)
+  })
+
+  it('copies the student room code with an icon button and announces success or failure', async () => {
+    await openRoom(code)
+    const writeText = vi.fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Clipboard unavailable'))
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }))
+    vi.useFakeTimers()
+
+    try {
+      const copy = wrapper.get(`button[aria-label="Copy room code ${code}"]`)
+      const feedback = wrapper.get('span.sr-only[aria-live="polite"]')
+      expect(copy.get('svg').attributes('aria-hidden')).toBe('true')
+      expect(copy.text()).toBe('')
+
+      await copy.trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(code)
+      expect(copy.attributes('title')).toBe('Copied!')
+      expect(feedback.text()).toBe('Room code copied to clipboard.')
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(copy.attributes('title')).toBe('Copy')
+      expect(feedback.text()).toBe('')
+
+      await copy.trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(copy.attributes('title')).toBe('Failed')
+      expect(feedback.text()).toBe('Could not copy room code.')
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('filters SignalR events, resyncs on recovery, and uses the automatic leave on ending', async () => {
