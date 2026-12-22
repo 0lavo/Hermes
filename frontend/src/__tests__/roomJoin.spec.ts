@@ -50,6 +50,7 @@ describe('JoinRoomModal - US09', () => {
   it('envia o código e a escolha de anonimato', async () => {
     mockedJoinRoom.mockResolvedValue({ anonymous: true })
 
+    expect(wrapper.text()).toContain('O professor e os colegas não verão o meu nome nas dúvidas que enviar.')
     await wrapper.get('#join-room-code').setValue('482913')
 
     await wrapper.findAll('input[type="radio"]')[1]!.setValue()

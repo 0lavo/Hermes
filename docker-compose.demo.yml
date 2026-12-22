@@ -36,7 +36,12 @@ services:
   api:
     build: ./backend
     image: hermes-demo-api
-    environment: *api-env
+    environment:
+      <<: *api-env
+      ReverseProxy__CaddyAddress: &caddy-address 172.30.98.2
+    networks:
+      - default
+      - proxy
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -48,10 +53,21 @@ services:
       args:
         VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     ports:
-      - "${HERMES_PORT:-8080}:80"
+      - "${HERMES_BIND_IP:-127.0.0.1}:${HERMES_PORT:-8080}:80"
+    networks:
+      proxy:
+        ipv4_address: *caddy-address
     depends_on:
       - api
     restart: unless-stopped
 
 volumes:
   sqldata:
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.98.0/29
+          # A atribuição dinâmica à API não pode ocupar o endereço fixo do Caddy.
+          ip_range: 172.30.98.4/30

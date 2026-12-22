@@ -39,7 +39,7 @@ public record JoinResponse(bool Anonymous);
 public record RoomDetailsDto(string Code, string Name, string Status, string OwnerName, bool? Anonymous);
 
 // Item de GET /api/sessions/{code}/history (T48): uma sessão encerrada, só com datas e contagens.
-// Questions não conta as removidas (ficaram sem votos); AnsweredQuestions conta as respondidas.
+// Questions não conta as removidas (sem votos ou removidas pelo dono); AnsweredQuestions conta as respondidas.
 public record SessionSummaryDto(
     int Id, DateTime StartedAt, DateTime EndedAt, int Participants, int Questions, int AnsweredQuestions);
 
