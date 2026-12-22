@@ -391,14 +391,15 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 |---|---|---|
 | `SessionEnded` | `{ code }` | O dono encerra a sala |
 | `QuestionChanged` | dúvida: `{ id, text, status, votes, author, createdAt, answeredAt }` | Dúvida criada, votada, com o voto retirado ou marcada como respondida (com `status: "answered"`, sai das pendentes e passa para as respondidas) |
-| `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos e saiu da lista |
+| `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos ou foi removida pelo dono e saiu da lista |
 
 - **Anonimato:** alunos e professor veem o nome dos autores visíveis. O servidor devolve `author: null` para dúvidas anónimas em todos os clientes. A escolha fica registada no momento da submissão.
 - **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}` (se vier `ended`, a sala encerrou durante a quebra) e o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
 - **Limite do `JoinRoom` (T04):** a partir da 31.ª chamada num minuto, o `JoinRoom` dá `HubException` ("Demasiadas tentativas...") até a janela abrir de novo; a ligação não cai. A reconexão normal (um `JoinRoom` por reconexão) fica muito abaixo do limite.
 - **Revogação de token (issue #80):** depois de um reset de palavra-passe, o JWT antigo é recusado no handshake do hub (`OnTokenValidated`) e em cada invocação (`RevokedTokenHubFilter`); as ligações abertas desse utilizador são fechadas pelo kick em processo após o commit.
-- Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
+- Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos ou é removida pelo dono. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 - **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
+- **Remover dúvida (US18):** `DELETE /api/questions/{id}`, só o dono. Devolve 204 e apaga a dúvida e os respetivos votos; a dúvida sai das listas e do histórico, e a sala recebe `QuestionRemoved`. Repetir o pedido numa dúvida já removida devolve 204 sem enviar outro evento. 403 se não for o dono, 404 se a dúvida não existe, 409 se a sessão terminou.
 
 ## Frontend
 
