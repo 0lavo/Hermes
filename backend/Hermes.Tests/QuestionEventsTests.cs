@@ -215,6 +215,35 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
         Assert.Equal(2, Assert.Single(received));
     }
 
+    // T13: uma dúvida anónima não revela o autor em nenhum evento, nem ao professor.
+    [Fact]
+    public async Task DuvidaAnonima_NenhumEventoRevelaOAutor()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync("Maya Chen");
+        var voter = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code, anonymous: true);
+        await voter.JoinAsync(room.Code, anonymous: false);
+
+        await using var hub = await ConnectAsync(owner, room.Code);
+        var events = new System.Collections.Concurrent.ConcurrentQueue<QuestionDto>();
+        var all = new TaskCompletionSource();
+        hub.On<QuestionDto>("QuestionChanged", q =>
+        {
+            events.Enqueue(q);
+            if (events.Count == 3) all.TrySetResult();
+        });
+
+        var question = await author.CreateQuestionAsync(room.Code, "Quem sou eu?");
+        (await voter.PostAsync($"/api/questions/{question.Id}/votes", null)).EnsureSuccessStatusCode();
+        (await owner.PatchAsJsonAsync($"/api/questions/{question.Id}/status", new { status = "answered" }))
+            .EnsureSuccessStatusCode();
+
+        await all.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.All(events, e => Assert.Null(e.Author));
+    }
+
     private sealed record RemovedPayload(int Id);
 
     // Liga ao hub como o utilizador e entra no grupo da sala (o servidor de testes não tem WebSockets: long polling).
