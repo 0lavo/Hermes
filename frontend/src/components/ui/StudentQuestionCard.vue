@@ -59,7 +59,7 @@ function handleVote() {
   <div
     :data-status="status"
     :class="[
-      'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 border-l-4 transition-colors duration-200 sm:flex-nowrap',
+      'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 border-l-4 transition-colors duration-200 motion-reduce:transition-none sm:flex-nowrap',
       compact ? 'px-4 py-3.5' : 'px-4 py-4 sm:gap-x-5 sm:px-6',
       answered ? 'border-l-live bg-panel-2' : 'border-l-transparent bg-panel',
     ]"
@@ -87,7 +87,8 @@ function handleVote() {
         :class="[
           'flex w-full flex-col items-center justify-center rounded-lg border',
           compact ? 'h-14' : 'h-16',
-          'cursor-pointer select-none transition-colors duration-150',
+          'cursor-pointer select-none transition-colors duration-150 motion-reduce:transition-none',
+          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-biro',
           'disabled:cursor-not-allowed',
           { 'disabled:opacity-60': !answered },
           answered
@@ -148,9 +149,9 @@ function handleVote() {
       >
         <span
           v-if="anonymous && !readOnly"
-          class="rounded-md bg-panel-2 px-1.5 py-0.5 text-xs font-medium text-muted"
+          class="rounded-md bg-panel-2 px-2 py-0.5 text-xs font-medium text-graphite"
         >
-          Anonymous to peers
+          Anonymous to teacher & peers
         </span>
 
         <BaseBadge v-if="tag" variant="tag">
@@ -178,7 +179,7 @@ function handleVote() {
       <span v-if="!answered" class="sr-only">{{ statusText }}</span>
     </div>
 
-    <div v-if="$slots.actions" class="w-full pl-18 sm:w-auto sm:shrink-0 sm:self-center sm:pl-0">
+    <div v-if="$slots.actions" class="w-full pt-1 sm:w-auto sm:shrink-0 sm:self-center sm:pt-0">
       <slot name="actions" />
     </div>
   </div>

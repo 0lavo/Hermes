@@ -161,17 +161,17 @@ onBeforeUnmount(() => {
         <div
           role="group"
           aria-label="Room options"
-          class="flex items-center justify-between gap-3 rounded-lg border border-rule bg-panel px-3.5 py-2 sm:justify-end"
+          class="flex items-center justify-between gap-3 rounded-lg border border-biro bg-biro-soft px-3.5 py-2 shadow-sm sm:justify-end"
         >
-          <p aria-live="polite" class="text-sm text-muted">
+          <p aria-live="polite" class="text-sm text-ink">
             Identity:
-            <span class="font-semibold text-ink">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
+            <span class="font-bold text-biro">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
           </p>
           <BaseButton
             type="button"
             variant="secondary"
             size="sm"
-            class="shrink-0"
+            class="shrink-0 min-h-10 !border-biro !bg-panel px-3.5 !text-biro hover:!border-biro hover:!bg-biro hover:!text-on-biro"
             :aria-label="room.anonymous ? 'Change identity (currently Anonymous)' : 'Change identity (currently Visible)'"
             :disabled="checkingSession || isSubmitting || isChangingIdentity"
             @click="isIdentityOpen = true"

@@ -509,7 +509,7 @@ onMounted(() => {
 
       <BaseButton
         type="button"
-        variant="secondary"
+        variant="danger"
         @click="handleLogout"
       >
         Logout

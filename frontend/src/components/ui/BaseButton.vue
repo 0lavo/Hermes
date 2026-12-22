@@ -22,7 +22,8 @@ withDefaults(defineProps<Props>(), {
     :disabled="disabled"
     :class="[
       'inline-flex items-center justify-center gap-2 rounded-lg font-semibold select-none cursor-pointer',
-      'transition-colors duration-150 ease-out active:translate-y-px',
+      'transition-colors duration-150 ease-out motion-reduce:transition-none active:translate-y-px',
+      'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-biro',
 
       // Tamanhos
       size === 'sm' ? 'text-[13px] px-3 py-1.5 min-h-9' : '',

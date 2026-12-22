@@ -147,7 +147,7 @@ describe('Student classroom navigation', () => {
     expect(cards().map((card) => card.props('votes'))).toEqual([13, 8, 5, 1, 1, 7])
     const submitted = cards()[3]!
     expect(submitted.props('question')).toBe(valid)
-    expect(submitted.text()).toContain('Anonymous to peers')
+    expect(submitted.text()).toContain('Anonymous to teacher & peers')
     expect(cards()[4]?.props('question')).toBe('Another question')
     await submitted.get('button').trigger('click')
     expect(cards().some((card) => card.props('question') === valid)).toBe(false)

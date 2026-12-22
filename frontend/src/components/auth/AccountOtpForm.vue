@@ -245,9 +245,18 @@ async function verifyCode() {
         </p>
 
         <form ref="form" class="flex flex-col gap-5" novalidate @submit.prevent="showsCode ? verifyCode() : sendCode()">
-          <div v-if="destination" class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-            <p class="min-w-0 break-all text-ink">{{ destination }}</p>
-            <BaseButton variant="ghost" size="sm" :disabled="!!pending" @click="changeEmail">
+          <div
+            v-if="destination"
+            class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rule-strong bg-panel-2 px-3.5 py-2.5 text-sm"
+          >
+            <p class="min-w-0 break-all font-medium text-ink">{{ destination }}</p>
+            <BaseButton
+              variant="secondary"
+              size="sm"
+              class="shrink-0 min-h-9"
+              :disabled="!!pending"
+              @click="changeEmail"
+            >
               Alterar e-mail
             </BaseButton>
           </div>
