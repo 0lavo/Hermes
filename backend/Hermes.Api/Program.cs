@@ -235,7 +235,7 @@ app.UseAuthorization();
 app.UseRateLimiter();
 
 app.MapControllers();
-app.MapHub<RoomHub>("/hubs/rooms");
+app.MapHub<RoomHub>("/hubs/rooms", options => options.CloseOnAuthenticationExpiration = true);
 
 app.Run();
 
