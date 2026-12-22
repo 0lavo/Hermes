@@ -13,7 +13,7 @@ withDefaults(defineProps<Props>(), { variant: 'tag', dot: false })
       variant === 'live' ? 'bg-live-soft text-live' : '',
       variant === 'ready' ? 'bg-biro-soft text-biro' : '',
       variant === 'answered' ? 'bg-pen-soft text-pen' : '',
-      variant === 'ended' ? 'bg-panel-2 text-muted' : '',
+      variant === 'ended' ? 'bg-panel-2 text-graphite' : '',
       variant === 'tag' ? 'bg-panel-2 text-graphite' : '',
     ]"
   >

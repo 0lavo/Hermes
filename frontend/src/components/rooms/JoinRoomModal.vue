@@ -197,7 +197,7 @@ async function handleSubmit() {
           <span class="flex flex-col gap-1">
             <span class="text-sm font-semibold text-ink">Participar anonimamente</span>
             <span class="text-xs text-muted">
-              A minha participação será registada como anónima.
+              O professor e os colegas não verão o meu nome nas dúvidas que enviar.
             </span>
           </span>
         </label>
