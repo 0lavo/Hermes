@@ -119,6 +119,24 @@ public class SessionsTests : IClassFixture<HermesApiFactory>
         Assert.Equal("active", (await restart.Content.ReadFromJsonAsync<RoomDto>())!.Status);
     }
 
+    [Fact]
+    public async Task End_DeUmAlunoOuDeOutroUtilizador_Devolve403EASalaContinuaAtiva()
+    {
+        var owner = await NewUserClientAsync();
+        var student = await NewUserClientAsync();
+        var stranger = await NewUserClientAsync();
+        var room = await CreateActiveRoomAsync(owner);
+        await student.JoinAsync(room.Code);
+
+        var byStudent = await student.PostAsync($"/api/sessions/{room.Code}/end", null);
+        var byStranger = await stranger.PostAsync($"/api/sessions/{room.Code}/end", null);
+
+        Assert.Equal(HttpStatusCode.Forbidden, byStudent.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, byStranger.StatusCode);
+        // Se algum tivesse encerrado a sala, este end do dono dava 409.
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).StatusCode);
+    }
+
     // ---------- POST /api/sessions/{code}/join ----------
 
     [Fact]
