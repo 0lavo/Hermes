@@ -163,9 +163,12 @@ onBeforeUnmount(() => {
           aria-label="Room options"
           class="flex items-center justify-between gap-3 rounded-lg border border-biro bg-biro-soft px-3.5 py-2 shadow-sm sm:justify-end"
         >
-          <p aria-live="polite" class="text-sm text-ink">
+          <p class="text-sm text-ink">
             Identity:
-            <span class="font-bold text-biro">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
+            <span class="inline-grid font-bold text-biro">
+              <span aria-hidden="true" class="invisible col-start-1 row-start-1">Anonymous</span>
+              <span aria-live="polite" class="col-start-1 row-start-1">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
+            </span>
           </p>
           <BaseButton
             type="button"
