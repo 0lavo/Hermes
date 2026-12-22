@@ -26,6 +26,7 @@ Hermes/
 ├── frontend/               aplicação Vue + TypeScript
 ├── docs/                   documentação (modelo de dados, API, testes)
 ├── docker-compose.yml      SQL Server para desenvolvimento
+├── docker-compose.demo.yml aplicação completa em contentores (ambiente de teste)
 └── .env.example            modelo das variáveis de ambiente
 ```
 
@@ -117,6 +118,42 @@ Hermes/
    Antes de iniciar, configurar o Google Client ID no ficheiro `frontend/.env`.
 
    O frontend fica disponível em http://localhost:5173.
+
+## Ambiente de teste em contentores (servidor local)
+
+Corre a aplicação completa num PC, para testes com utilizadores e demonstrações. Só é preciso o Docker com `docker compose`: não é preciso .NET nem Node.
+
+```text
+browser ──HTTP──> web (Caddy, porta 8080) ──/api e /hubs──> api (.NET 10) ──> db (SQL Server 2022)
+                  └─ serve o frontend                        migrate: cria e atualiza as tabelas antes de a API arrancar
+```
+
+1. Criar o `.env` (ver `.env.example`) com `MSSQL_SA_PASSWORD`, `DEMO_JWT_KEY` e `DEMO_OTP_KEY`. As duas chaves são diferentes uma da outra e têm 32 ou mais caracteres (por exemplo, `openssl rand -base64 48`).
+
+2. Arrancar:
+
+   ```bash
+   docker compose -f docker-compose.demo.yml up -d --build
+   ```
+
+3. Abrir `http://localhost:8080` no próprio PC, ou `http://<IP do PC>:8080` a partir de outro equipamento na mesma rede (o IP vê-se com `ipconfig`).
+
+4. Não são enviados e-mails: o código de confirmação sai nos logs, com o e-mail mascarado (`a***@exemplo.pt`). Registar um participante de cada vez para não trocar códigos.
+
+   ```bash
+   docker compose -f docker-compose.demo.yml logs -f api
+   ```
+
+5. Parar com `docker compose -f docker-compose.demo.yml down` (os dados ficam). Com `down -v` os dados são apagados.
+
+Limitações (não é um ambiente de produção, ver [Produção](#produção)):
+
+- A API corre em modo `Development` e sem HTTPS: as passwords passam em claro na rede e um erro interno mostra detalhes técnicos. Usar só numa rede de confiança e com dados de teste.
+- Qualquer equipamento na mesma rede consegue abrir a aplicação.
+- O login com Google não funciona pelo IP, só em `localhost` (definir `VITE_GOOGLE_CLIENT_ID` e, se preciso, `HERMES_PORT` no `.env`).
+- Pelo IP, o botão de copiar o código da sala não funciona, porque o browser só permite copiar em HTTPS ou em `localhost`.
+
+Se outro equipamento não conseguir abrir a página, a firewall do Windows pode estar a bloquear a porta. Num PowerShell como administrador: `New-NetFirewallRule -DisplayName "Hermes demo" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow`. No fim: `Remove-NetFirewallRule -DisplayName "Hermes demo"`.
 
 ## Base de dados e migrações
 
