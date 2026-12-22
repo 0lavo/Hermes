@@ -206,11 +206,17 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
         await hub.InvokeAsync("JoinRoom", room.Code);
 
         var received = new System.Collections.Concurrent.ConcurrentQueue<int>();
-        hub.On<RemovedPayload>("QuestionRemoved", e => received.Enqueue(e.Id));
+        var current = new TaskCompletionSource();
+        hub.On<RemovedPayload>("QuestionRemoved", e =>
+        {
+            received.Enqueue(e.Id);
+            if (e.Id == 2) current.TrySetResult();
+        });
         // Simula um evento atrasado da sessão anterior antes do evento da nova sessão.
         await notifier.QuestionRemovedAsync(previous, 1);
         await notifier.QuestionRemovedAsync(ActiveSessionId(), 2);
-        await hub.InvokeAsync("LeaveRoom", room.Code);
+        // Os handlers correm depois de o InvokeAsync poder regressar: esperar pelo evento, que chega por ordem.
+        await current.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(2, Assert.Single(received));
     }

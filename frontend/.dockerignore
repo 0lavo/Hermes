@@ -1,0 +1,4 @@
+node_modules
+dist
+# O .env local aponta para http://localhost:5187 e partiria o acesso pela rede.
+.env*

@@ -26,6 +26,7 @@ Hermes/
 ├── frontend/               aplicação Vue + TypeScript
 ├── docs/                   documentação (modelo de dados, API, testes)
 ├── docker-compose.yml      SQL Server para desenvolvimento
+├── docker-compose.demo.yml aplicação completa em contentores (ambiente de teste)
 └── .env.example            modelo das variáveis de ambiente
 ```
 
@@ -117,6 +118,78 @@ Hermes/
    Antes de iniciar, configurar o Google Client ID no ficheiro `frontend/.env`.
 
    O frontend fica disponível em http://localhost:5173.
+
+## Ambiente de teste em contentores (servidor local)
+
+Corre a aplicação completa num PC para testes com utilizadores e demonstrações. Basta ter Docker com `docker compose`.
+
+```text
+browser ──HTTP──> web (Caddy, porta 8080) ──/api e /hubs──> api (.NET 10) ──> db (SQL Server 2022)
+                  └─ serve o frontend                        migrate: cria e atualiza as tabelas antes de a API arrancar
+```
+
+1. Criar o `.env` (ver `.env.example`) com `MSSQL_SA_PASSWORD`, `DEMO_JWT_KEY` e `DEMO_OTP_KEY`. As duas chaves são diferentes uma da outra e têm 32 ou mais caracteres (por exemplo, `openssl rand -base64 48`).
+
+2. Arrancar:
+
+   ```bash
+   docker compose -f docker-compose.demo.yml up -d --build
+   ```
+
+3. Abrir `http://localhost:8080` no próprio PC. Por defeito, só o Caddy publica uma porta e fica ligado a `127.0.0.1`. Para acesso de outros equipamentos, seguir os passos abaixo antes de arrancar.
+
+4. Não são enviados e-mails: o código de confirmação sai nos logs, com o e-mail mascarado (`a***@exemplo.pt`). Registar um participante de cada vez para não trocar códigos.
+
+   ```bash
+   docker compose -f docker-compose.demo.yml logs -f api
+   ```
+
+5. Parar com `docker compose -f docker-compose.demo.yml down`. O volume `hermes-demo_sqldata` mantém os dados.
+
+A API corre em `Development` e usa HTTP, pelo que as passwords circulam em claro na rede e os erros internos podem mostrar detalhes técnicos. Usar só contas e dados de teste. O login com Google está disponível em `localhost` com `VITE_GOOGLE_CLIENT_ID`. Em **My Rooms**, o botão de copiar o código da sala exige `localhost` ou HTTPS. Para publicação real, ver [Produção](#produção).
+
+### Acesso numa rede privada controlada
+
+Usar uma LAN privada e isolada, com apenas os equipamentos autorizados. Manter a porta sem encaminhamento no router e sem túneis públicos. No `.env`, definir `HERMES_BIND_IP` com o IPv4 privado da interface do PC nessa rede (ver `ipconfig`). Manter `127.0.0.1` para testes locais e evitar `0.0.0.0`, que publica em todas as interfaces.
+
+No Windows com Docker Desktop, confirmar que a interface está no perfil `Private`, com bloqueio de ligações de entrada por defeito, e que nenhuma regra mais abrangente permite essa porta ou o processo do Docker Desktop. Remover a regra antiga `Hermes demo` se tiver sido criada. Criar a regra num PowerShell como administrador, substituindo os endereços, a interface e a porta pelos valores da rede e do `.env`:
+
+```powershell
+New-NetFirewallRule -Name 'HermesDemoPrivate' -DisplayName 'Hermes demo (rede privada)' `
+  -Direction Inbound -Action Allow -Protocol TCP -Profile Private `
+  -InterfaceAlias 'Ethernet' -LocalAddress 192.168.50.10 -LocalPort 8080 `
+  -RemoteAddress 192.168.50.21,192.168.50.22
+```
+
+Usar os IPs dos equipamentos autorizados ou o CIDR da rede isolada, se todos os seus equipamentos estiverem autorizados. Em Linux, aplicar a restrição de origem também ao tráfego encaminhado para o Docker (`DOCKER-USER` quando se usa iptables). O Docker pode encaminhar a porta publicada antes de as regras do UFW se aplicarem. [Firewall no Windows](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule) · [Firewall no Docker](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+
+Antes da sessão, confirmar que o URL `http://<HERMES_BIND_IP>:<HERMES_PORT>` abre num equipamento autorizado e fica inacessível a partir de uma origem fora da lista. No fim, executar `docker compose -f docker-compose.demo.yml down`, remover a regra com `Remove-NetFirewallRule -Name 'HermesDemoPrivate'` e repor `HERMES_BIND_IP=127.0.0.1`.
+
+A API aceita `X-Forwarded-For` e `X-Forwarded-Proto` apenas do IP do Caddy na rede Docker `proxy`. O Caddy usa o IP da ligação que recebe para encaminhar o pedido. Se o host ou o Docker Desktop agregar os clientes sob um único IP, esses clientes partilham o limite. Confirmar a distinção de IPs no host escolhido antes de depender de limites separados numa sessão em rede. Se a sub-rede `172.30.98.0/29` colidir com uma rede do host, ajustar no Compose a sub-rede, o intervalo de atribuição dinâmica e o endereço fixo do Caddy, que deve ficar fora desse intervalo. [Cabeçalhos no Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#headers) · [Rede no Docker Desktop](https://docs.docker.com/desktop/features/networking/)
+
+### Rollback da demo
+
+1. Antes de atualizar, registar a revisão a funcionar (`git rev-parse HEAD`) e guardar o `.env` e o backup em local protegido. Numa shell Bash (por exemplo, Git Bash no Windows), parar `web` e `api`, mantendo `db` em execução, para que o backup inclua todas as escritas da sessão:
+
+   ```bash
+   docker compose -f docker-compose.demo.yml stop web api
+   docker compose -f docker-compose.demo.yml exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b' <<'SQL'
+   BACKUP DATABASE [Hermes] TO DISK = N'/var/opt/mssql/hermes-pre-update.bak' WITH COPY_ONLY, INIT, CHECKSUM;
+   GO
+   SQL
+   docker compose -f docker-compose.demo.yml cp db:/var/opt/mssql/hermes-pre-update.bak ./hermes-pre-update.bak
+   ```
+
+2. Se a atualização falhar, executar `docker compose -f docker-compose.demo.yml down` na revisão atual para parar a stack e preservar o volume. Abrir a revisão anterior num checkout separado, copiar para lá o `.env` guardado e manter o nome de projeto Compose `hermes-demo` para voltar a usar o mesmo volume.
+3. Se a atualização tiver aplicado migrações incompatíveis, arrancar só a BD na revisão anterior (`docker compose -f docker-compose.demo.yml up -d --wait db`). O backup deve estar em `/var/opt/mssql/hermes-pre-update.bak` no volume preservado. Se necessário, copiá-lo de volta com `docker compose -f docker-compose.demo.yml cp` e confirmar que o SQL Server tem permissão de leitura. Numa sessão `sqlcmd` ligada à base `master`, executar o SQL abaixo. A reposição substitui a base de dados e perde as alterações posteriores ao backup. Se a base de dados já for compatível com a revisão anterior, manter os dados existentes.
+
+   ```sql
+   ALTER DATABASE [Hermes] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+   RESTORE DATABASE [Hermes] FROM DISK = N'/var/opt/mssql/hermes-pre-update.bak' WITH REPLACE, CHECKSUM;
+   ALTER DATABASE [Hermes] SET MULTI_USER;
+   ```
+
+4. Na revisão anterior, executar `docker compose -f docker-compose.demo.yml up -d --build`. Verificar com `docker compose -f docker-compose.demo.yml ps -a` que `migrate` terminou com código 0 e confirmar o carregamento da página, o login e a abertura de uma sala. Se a revisão anterior preceder a demo em contentores, retomar o procedimento de arranque dessa revisão e manter a stack da demo parada. Remover a regra de firewall da demo se o acesso em rede deixar de ser necessário.
 
 ## Base de dados e migrações
 
