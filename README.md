@@ -121,7 +121,7 @@ Hermes/
 
 ## Ambiente de teste em contentores (servidor local)
 
-Corre a aplicação completa num PC para testes com utilizadores e demonstrações. Basta ter Docker com `docker compose`.
+Corre a aplicação completa num PC para testes com utilizadores e demonstrações. Basta ter Docker com `docker compose`. O diagrama de implantação, as versões e as variáveis estão no [guia de implantação](docs/implantacao.md).
 
 ```text
 browser ──HTTP──> web (Caddy, porta 8080) ──/api e /hubs──> api (.NET 10) ──> db (SQL Server 2022)
