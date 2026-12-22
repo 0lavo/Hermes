@@ -121,7 +121,7 @@ Hermes/
 
 ## Ambiente de teste em contentores (servidor local)
 
-Corre a aplicação completa num PC, para testes com utilizadores e demonstrações. Só é preciso o Docker com `docker compose`: não é preciso .NET nem Node.
+Corre a aplicação completa num PC, para testes com utilizadores e demonstrações. Só é preciso o Docker com `docker compose`: não é preciso .NET nem Node. Diagrama, versões e variáveis em [`docs/implantacao.md`](docs/implantacao.md).
 
 ```text
 browser ──HTTP──> web (Caddy, porta 8080) ──/api e /hubs──> api (.NET 10) ──> db (SQL Server 2022)
