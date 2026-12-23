@@ -35,6 +35,8 @@ const {
   actionError,
   isAnswering,
   markAsAnswered,
+  isUpdatingClarification,
+  toggleClarification,
 } = questions
 
 function isCurrentRoom() {
@@ -235,18 +237,30 @@ onBeforeUnmount(() => {
               :question="question.text"
               :votes="question.votes"
               :status="question.status"
+              :needs-clarification="question.needsClarification"
               status-text="Pending"
             >
               <template v-if="question.status === 'pending'" #actions>
-                <BaseButton
-                  size="sm"
-                  variant="secondary"
-                  :disabled="isAnswering(question.id) || ending || Boolean(loadError)"
-                  :aria-busy="isAnswering(question.id)"
-                  @click="markAsAnswered(question.id)"
-                >
-                  {{ isAnswering(question.id) ? 'Marking...' : 'Mark as Answered' }}
-                </BaseButton>
+                <div class="flex flex-wrap gap-2">
+                  <BaseButton
+                    size="sm"
+                    variant="secondary"
+                    :disabled="isUpdatingClarification(question.id) || isAnswering(question.id) || ending || Boolean(loadError)"
+                    :aria-busy="isUpdatingClarification(question.id)"
+                    @click="toggleClarification(question.id)"
+                  >
+                    {{ question.needsClarification ? 'Clear clarification flag' : 'Flag for clarification' }}
+                  </BaseButton>
+                  <BaseButton
+                    size="sm"
+                    variant="secondary"
+                    :disabled="isAnswering(question.id) || isUpdatingClarification(question.id) || ending || Boolean(loadError)"
+                    :aria-busy="isAnswering(question.id)"
+                    @click="markAsAnswered(question.id)"
+                  >
+                    {{ isAnswering(question.id) ? 'Marking...' : 'Mark as Answered' }}
+                  </BaseButton>
+                </div>
               </template>
             </StudentQuestionCard>
           </li>

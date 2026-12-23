@@ -1,6 +1,8 @@
 using Hermes.Api.Data;
 using Hermes.Api.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Hermes.Tests;
 
@@ -29,6 +31,24 @@ public class SqlServerSchemaTests : IClassFixture<SqlServerHermesApiFactory>
             .ToListAsync();
 
         Assert.Equal(7, tables.Count);
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+    }
+
+    [SqlServerFact]
+    public async Task MigracaoNeedsClarification_DuvidasExistentesComSinalizacaoDesativada()
+    {
+        await using var factory = new SqlServerHermesApiFactory();
+        await using var db = factory.CreateDbContext();
+        var seed = await SeedAsync(db);
+
+        await db.GetService<IMigrator>().MigrateAsync("20261220175252_OtpRecuperacaoEmail");
+        await db.Database.MigrateAsync();
+        db.ChangeTracker.Clear();
+
+        var question = await db.Questions.Include(q => q.Votes).SingleAsync(q => q.Id == seed.QuestionId);
+        Assert.False(question.NeedsClarification);
+        Assert.Equal(QuestionStatus.Pending, question.Status);
+        Assert.Single(question.Votes);
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 

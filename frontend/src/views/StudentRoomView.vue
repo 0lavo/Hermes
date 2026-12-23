@@ -266,6 +266,7 @@ onBeforeUnmount(() => {
             :voting="isVoting(question.id)"
             :disabled="checkingSession || Boolean(loadError)"
             :status="question.status"
+            :needs-clarification="question.needsClarification"
             @vote="toggleVote(question.id)"
           />
         </TransitionGroup>

@@ -84,6 +84,7 @@ public class HermesDbContext : DbContext
         {
             e.Property(q => q.Text).HasMaxLength(500).IsRequired();
             e.Property(q => q.Status).HasConversion<string>().HasMaxLength(20);
+            e.Property(q => q.NeedsClarification).HasDefaultValue(false);
             e.HasIndex(q => new { q.SessionId, q.Status });
 
             e.HasOne(q => q.Session).WithMany(s => s.Questions)

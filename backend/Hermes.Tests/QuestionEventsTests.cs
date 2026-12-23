@@ -300,6 +300,45 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
 
     private sealed record RemovedPayload(int Id);
 
+    [Fact]
+    public async Task Sinalizacao_EmiteApenasAlteracoesEARespostaParaDonoEAluno()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code, anonymous: true);
+        var question = await student.CreateQuestionAsync(room.Code, "Dúvida anónima");
+
+        await using var ownerHub = await ConnectAsync(owner, room.Code);
+        await using var studentHub = await ConnectAsync(student, room.Code);
+        var ownerEvents = System.Threading.Channels.Channel.CreateUnbounded<QuestionDto>();
+        var studentEvents = System.Threading.Channels.Channel.CreateUnbounded<QuestionDto>();
+        ownerHub.On<QuestionDto>("QuestionChanged", q => { ownerEvents.Writer.TryWrite(q); });
+        studentHub.On<QuestionDto>("QuestionChanged", q => { studentEvents.Writer.TryWrite(q); });
+
+        var url = $"/api/questions/{question.Id}";
+        foreach (var flag in new[] { true, true, false, false, true })
+        {
+            (await owner.PatchAsJsonAsync($"{url}/clarification", new { needsClarification = flag }))
+                .EnsureSuccessStatusCode();
+        }
+        (await owner.PatchAsJsonAsync($"{url}/status", new { status = "answered" })).EnsureSuccessStatusCode();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        foreach (var events in new[] { ownerEvents.Reader, studentEvents.Reader })
+        {
+            foreach (var (flag, status) in new[] { (true, "pending"), (false, "pending"), (true, "pending"), (false, "answered") })
+            {
+                var change = await events.ReadAsync(timeout.Token);
+                Assert.Equal(question.Id, change.Id);
+                Assert.Equal(flag, change.NeedsClarification);
+                Assert.Equal(status, change.Status);
+                Assert.Equal(1, change.Votes);
+                Assert.Null(change.Author);
+            }
+        }
+    }
+
     // Liga ao hub como o utilizador e entra no grupo da sala (o servidor de testes não tem WebSockets: long polling).
     private async Task<HubConnection> ConnectAsync(HttpClient user, string roomCode)
     {

@@ -118,6 +118,11 @@ namespace Hermes.Api.Migrations
                     b.Property<bool>("IsAnonymous")
                         .HasColumnType("bit");
 
+                    b.Property<bool>("NeedsClarification")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<int>("SessionId")
                         .HasColumnType("int");
 

@@ -6,6 +6,7 @@ import {
   voteQuestion,
   unvoteQuestion,
   answerQuestion,
+  setQuestionClarification,
 } from '@/services/questionService'
 
 vi.mock('@/services/api', () => ({
@@ -43,6 +44,14 @@ describe('questionService', () => {
     expect(result).toEqual([])
   })
 
+  it.each([true, false])('envia a sinalização explícita (%s)', async (needsClarification) => {
+    const data = { id: 12, needsClarification }
+    vi.mocked(api.patch).mockResolvedValueOnce({ data })
+
+    await expect(setQuestionClarification(12, needsClarification)).resolves.toEqual(data)
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith('/questions/12/clarification', { needsClarification })
+  })
+
   it('consulta as dúvidas respondidas', async () => {
     vi.mocked(api.get).mockResolvedValueOnce({ data: [] })
 
@@ -63,6 +72,7 @@ describe('questionService', () => {
       author: null,
       createdAt: '2026-12-02T10:00:00Z',
       answeredAt: null,
+      needsClarification: false,
     }
 
     vi.mocked(api.post).mockResolvedValueOnce({ data: question })

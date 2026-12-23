@@ -15,6 +15,7 @@ interface Props {
   tag?: string
   status?: 'live' | 'ready' | 'ended' | 'tag' | 'pending' | 'answered'
   statusText?: string
+  needsClarification?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -144,7 +145,7 @@ function handleVote() {
       </p>
 
       <div
-        v-if="answered || tag || $slots.metadata || (anonymous && !readOnly)"
+        v-if="answered || (status === 'pending' && needsClarification) || tag || $slots.metadata || (anonymous && !readOnly)"
         class="flex flex-wrap items-center gap-x-2 gap-y-1.5"
       >
         <span
@@ -156,6 +157,10 @@ function handleVote() {
 
         <BaseBadge v-if="tag" variant="tag">
           {{ tag }}
+        </BaseBadge>
+
+        <BaseBadge v-if="status === 'pending' && needsClarification" variant="ready">
+          Needs clarification
         </BaseBadge>
 
         <!-- Uma dúvida em aberto é o estado normal: o texto fica só para leitores de ecrã. -->

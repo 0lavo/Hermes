@@ -19,6 +19,39 @@ public class SqlServerQuestionVoteIntegrityTests : IClassFixture<SqlServerHermes
     }
 
     [SqlServerFact]
+    public async Task SinalizarEmParaleloComRespostaOuRemocao_NuncaDeixaSinalizacaoForaDasPendentes()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code);
+
+        for (var round = 0; round < 9; round++)
+        {
+            var question = await student.CreateQuestionAsync(room.Code, $"Dúvida {round}");
+            var url = $"/api/questions/{question.Id}";
+            var flag = owner.PatchAsJsonAsync($"{url}/clarification", new { needsClarification = true });
+            var action = round % 3;
+            var finish = action switch
+            {
+                0 => owner.PatchAsJsonAsync($"{url}/status", new { status = "answered" }),
+                1 => owner.DeleteAsync(url),
+                _ => student.DeleteAsync($"{url}/votes"),
+            };
+            await Task.WhenAll(flag, finish);
+
+            Assert.Contains((await flag).StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict });
+            (await finish).EnsureSuccessStatusCode();
+
+            await using var db = _factory.CreateDbContext();
+            var stored = await db.Questions.Include(q => q.Votes).SingleAsync(q => q.Id == question.Id);
+            Assert.Equal(action == 0 ? QuestionStatus.Answered : QuestionStatus.Removed, stored.Status);
+            Assert.False(stored.NeedsClarification);
+            Assert.Equal(action == 0 ? 1 : 0, stored.Votes.Count);
+        }
+    }
+
+    [SqlServerFact]
     public async Task DoisVotosDoMesmoAlunoEmParalelo_ContamUmaSoVez()
     {
         var owner = await _factory.NewUserClientAsync();

@@ -380,7 +380,8 @@ public class SessionsController : ControllerBase
                     q.Votes.Count,
                     q.IsAnonymous ? null : q.Author.User.Name,
                     q.CreatedAt,
-                    q.AnsweredAt))
+                    q.AnsweredAt,
+                    q.NeedsClarification))
                 .ToList()))
             .FirstOrDefaultAsync();
 

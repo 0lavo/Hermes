@@ -23,6 +23,7 @@ public class Question
 
     public string Text { get; set; } = string.Empty;
     public QuestionStatus Status { get; set; } = QuestionStatus.Pending;
+    public bool NeedsClarification { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? AnsweredAt { get; set; }

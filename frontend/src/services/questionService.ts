@@ -10,6 +10,7 @@ export interface Question {
   author: string | null
   createdAt: string
   answeredAt: string | null
+  needsClarification: boolean
 }
 
 export interface QuestionItem extends Question {
@@ -28,6 +29,22 @@ export interface UnvoteResponse extends VoteResponse {
 export interface AnswerQuestionResponse {
   id: number
   status: 'answered'
+}
+
+interface QuestionClarificationResponse {
+  id: number
+  needsClarification: boolean
+}
+
+export async function setQuestionClarification(
+  id: number,
+  needsClarification: boolean,
+): Promise<QuestionClarificationResponse> {
+  const { data } = await api.patch<QuestionClarificationResponse>(
+    `/questions/${id}/clarification`,
+    { needsClarification },
+  )
+  return data
 }
 
 export async function answerQuestion(id: number): Promise<AnswerQuestionResponse> {
