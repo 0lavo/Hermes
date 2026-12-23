@@ -337,15 +337,15 @@ docker exec hermes-db /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQ
 
 ### Testes de carga e desempenho (T25)
 
-Os testes de carga usam o ambiente de teste em contentores e os scripts em `scripts/carga/`. O ambiente, a metodologia e os resultados da última execução estão em [docs/desempenho-t25.md](docs/desempenho-t25.md).
+Os scripts em `scripts/carga/` usam a stack `hermes-carga`, com volume SQL próprio e acesso em `http://127.0.0.1:8081`. A configuração, o teste de fumo e os resultados estão em [docs/desempenho-t25.md](docs/desempenho-t25.md).
 
 ```bash
-docker compose -f docker-compose.demo.yml up -d --build
+docker compose -p hermes-carga -f docker-compose.demo.yml -f docker-compose.carga.yml up -d --build
 ./scripts/carga/preparar-contas.sh 200
 node scripts/carga/carga.mjs --estudantes 200
 ```
 
-O último comando recebe o número de alunos em `--estudantes`; o relatório sai em `test-results/carga.json`. Usar só no ambiente demo.
+O último comando recebe o número de alunos em `--estudantes` e escreve o relatório em `test-results/carga.json`.
 
 ## Integração contínua (CI)
 

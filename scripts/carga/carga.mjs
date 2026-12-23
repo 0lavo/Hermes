@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Testes de carga e desempenho (T25 / issue #50).
 // Sem dependências externas: usa fetch e WebSocket nativos do Node.js.
-// Corre contra o ambiente de teste em contentores (docker-compose.demo.yml).
+// Corre contra a stack isolada hermes-carga.
 // Exemplo: node scripts/carga/carga.mjs --estudantes 200
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -56,9 +56,10 @@ async function executar() {
   // 1. Carga inicial do frontend (RNF08), medida sem browser: tamanho real dos ficheiros
   //    servidos pelo Caddy e estimativa para 4G com latência e débito configuráveis.
   relatorio.resultados.cargaInicial = await medirCargaInicial(base, opcoes);
+  const estimado4gMs = relatorio.resultados.cargaInicial.estimado4gMs;
   console.log(
     `Carga inicial: ${(relatorio.resultados.cargaInicial.bytesTotal / 1024).toFixed(1)} KiB, ` +
-      `estimativa 4G = ${relatorio.resultados.cargaInicial.estimado4gMs} ms`,
+      `estimativa 4G = ${estimado4gMs === null ? 'indisponível' : `${estimado4gMs} ms`}`,
   );
 
   // 2. Autenticação. O limite de login é por IP (120/min), por isso os logins são feitos
@@ -83,52 +84,45 @@ async function executar() {
   relatorio.resultados.hub = ligacao.resumo;
 
   const ligados = ligacao.clientes;
-  console.log(`Hub: ${ligados.length} clientes ligados (${clientes.length} tentados).`);
+  const alunosSimultaneos = ligados.filter((c) => c.ligado && c.nome.startsWith('aluno-')).length;
+  console.log(`Hub: ${alunosSimultaneos} alunos ligados em simultâneo (${alunos.length} tentados).`);
 
-  // 5. RNF01: criar uma dúvida por aluno em simultâneo e medir REST + entrega SignalR.
-  const perguntas = await criarPerguntas(sala.code, alunos, ligados, opcoes);
-  relatorio.resultados.perguntas = perguntas.resumo;
-  console.log(
-    `Perguntas: ${perguntas.resumo.ok}/${alunos.length} criadas; ` +
-      `latência SignalR máx. ${perguntas.resumo.eventos.latenciaMs.max} ms ` +
-      `(p95 ${perguntas.resumo.eventos.latenciaMs.p95} ms)`,
-  );
+  const destinatarios = { ligados, total: clientes.length };
+  try {
+    const perguntas = await criarPerguntas(sala.code, alunos, destinatarios, opcoes);
+    relatorio.resultados.perguntas = perguntas.resumo;
+    relatorio.resultados.votos = await votar(sala.code, alunos, perguntas.ids, destinatarios, opcoes);
+    ligacao.resumo.ligadosNoFim = ligados.filter((c) => c.ligado).length;
+    ligacao.resumo.desligadosDuranteTeste = ligados.filter((c) => !c.ligado).map((c) => c.nome);
+  } finally {
+    for (const cliente of ligados) cliente.fechar();
+  }
 
-  // 6. Cada aluno vota na dúvida de outro aluno; mede-se a atualização em tempo real do voto.
-  const votos = await votar(sala.code, alunos, perguntas.ids, ligados, opcoes);
-  relatorio.resultados.votos = votos.resumo;
-  console.log(
-    `Votos: ${votos.resumo.ok}/${alunos.length} registados; ` +
-      `latência SignalR máx. ${votos.resumo.eventos.latenciaMs.max} ms ` +
-      `(p95 ${votos.resumo.eventos.latenciaMs.p95} ms)`,
-  );
-
-  for (const cliente of ligados) cliente.fechar();
-
-  // 7. Objetivos (RNF01, RNF07, RNF08).
-  const latenciaMax = Math.max(
-    perguntas.resumo.eventos.latenciaMs.max,
-    votos.resumo.eventos.latenciaMs.max,
-  );
-  const alunosLigados = ligacao.resumo.alunosLigados;
+  const fases = [relatorio.resultados.perguntas, relatorio.resultados.votos];
+  const maximos = fases.map((fase) => fase.eventos.latenciaMs.max).filter((ms) => ms !== null);
   relatorio.objetivos = {
     RNF01: {
       descricao: 'Atualização em tempo real até 2 s',
       limiarMs: OBJETIVOS.rnf01Ms,
-      valorMs: latenciaMax,
-      cumprido: latenciaMax <= OBJETIVOS.rnf01Ms,
+      valorMs: maximos.length ? Math.max(...maximos) : null,
+      cumprido: relatorio.resultados.join.ok === alunos.length &&
+        ligacao.resumo.ligadosNoFim === clientes.length &&
+        fases.every((fase) => fase.ok === fase.total &&
+          fase.eventos.recebidosTodos && fase.eventos.foraDoLimiar === 0),
     },
     RNF07: {
       descricao: 'Pelo menos 200 utilizadores simultâneos por sala',
       minimo: OBJETIVOS.rnf07Estudantes,
-      alunosLigados,
-      cumprido: alunosLigados >= OBJETIVOS.rnf07Estudantes,
+      alunosSimultaneos,
+      capacidadeDemonstrada: alunosSimultaneos >= OBJETIVOS.rnf07Estudantes,
+      validacaoIntegral: false,
     },
     RNF08: {
-      descricao: 'Carregamento inicial inferior a 3 s em 4G (estimativa)',
+      descricao: 'Carregamento inicial inferior a 3 s em 4G',
       limiarMs: OBJETIVOS.rnf08Ms,
-      valorMs: relatorio.resultados.cargaInicial.estimado4gMs,
-      cumprido: relatorio.resultados.cargaInicial.estimado4gMs < OBJETIVOS.rnf08Ms,
+      estimado4gMs,
+      estimativaAbaixoDoLimiar: estimado4gMs !== null && estimado4gMs < OBJETIVOS.rnf08Ms,
+      validacaoIntegral: false,
     },
   };
   relatorio.duracaoTotalMs = Math.round(performance.now() - inicioGeral);
@@ -136,15 +130,15 @@ async function executar() {
   await guardarRelatorio(relatorio, opcoes.saida);
   imprimirResumo(relatorio);
 
-  const cumpridos = Object.values(relatorio.objetivos).every((o) => o.cumprido);
-  process.exitCode = cumpridos ? 0 : 1;
+  const { RNF01, RNF07, RNF08 } = relatorio.objetivos;
+  process.exitCode = RNF01.cumprido && RNF07.capacidadeDemonstrada && RNF08.estimativaAbaixoDoLimiar ? 0 : 1;
 }
 
 // ---------- Argumentos e utilidades ----------
 
 function lerArgumentos(argv) {
   const opcoes = {
-    url: 'http://127.0.0.1:8080',
+    url: 'http://127.0.0.1:8081',
     estudantes: 200,
     concorrencia: 20,
     senha: 'HermesCarga2026',
@@ -205,7 +199,7 @@ function numeroInteiro(valor, nome, minimo) {
 function mostrarAjuda() {
   console.log(`Uso: node scripts/carga/carga.mjs [opções]
 
-  --url URL             Endereço do ambiente demo (por defeito http://127.0.0.1:8080)
+  --url URL             Endereço da stack de carga (por defeito http://127.0.0.1:8081)
   --estudantes N        Número de alunos em simultâneo (por defeito 200)
   --concorrencia N      Pedidos/ligações em paralelo (por defeito 20)
   --senha SENHA         Password das contas semeadas (por defeito HermesCarga2026)
@@ -233,7 +227,7 @@ async function mapPool(itens, limite, fn) {
 }
 
 function percentil(valores, q) {
-  if (valores.length === 0) return 0;
+  if (valores.length === 0) return null;
   const ordenados = [...valores].sort((a, b) => a - b);
   const indice = Math.min(ordenados.length - 1, Math.max(0, Math.ceil(q * ordenados.length) - 1));
   return Number(ordenados[indice].toFixed(1));
@@ -248,7 +242,7 @@ function resumirTempos(valores) {
     max: percentil(valores, 1),
     media: valores.length
       ? Number((valores.reduce((s, v) => s + v, 0) / valores.length).toFixed(1))
-      : 0,
+      : null,
   };
 }
 
@@ -306,17 +300,21 @@ async function medirCargaInicial(urlBase, opts) {
 
   let bytesAssets = 0;
   const detalheAssets = [];
+  const assetsEmFalta = [];
   for (const asset of assets) {
     const resposta = await fetch(urlBase + asset, { signal: AbortSignal.timeout(30000) });
-    if (!resposta.ok) continue;
+    if (!resposta.ok) {
+      assetsEmFalta.push({ ficheiro: asset, status: resposta.status });
+      continue;
+    }
     const bytes = (await resposta.arrayBuffer()).byteLength;
     bytesAssets += bytes;
     detalheAssets.push({ ficheiro: asset, bytes });
   }
   const msLocal = Math.round(performance.now() - inicio);
 
-  // Modelo conservador: um RTT para o HTML, outro para pedir os restantes ficheiros,
-  // mais a transferência de todos os bytes ao débito indicado (ligação partilhada).
+  // Um RTT para o HTML, outro para pedir os ficheiros referenciados diretamente,
+  // mais a transferência dos bytes ao débito indicado (ligação partilhada).
   const bytesTotal = bytesHtml + bytesAssets;
   const taxaBytesPorSegundo = (opts.rede4gMbps * 1e6) / 8;
   const estimado4gMs = Math.round(
@@ -328,8 +326,9 @@ async function medirCargaInicial(urlBase, opts) {
     bytesAssets,
     bytesTotal,
     assets: detalheAssets,
+    assetsEmFalta,
     msLocal,
-    estimado4gMs,
+    estimado4gMs: assetsEmFalta.length ? null : estimado4gMs,
     pressupostos: {
       rttMs: opts.rede4gRttMs,
       debitoMbps: opts.rede4gMbps,
@@ -429,10 +428,13 @@ class ClienteHub {
     this.proximoId = 1;
     this.pendentes = new Map();
     this.esperaHandshake = null;
-    this.contagem = { perguntas: 0, votos: 0 };
     this.aoEvento = null;
-    this.fechado = false;
-    this.erroFecho = null;
+    this.fechoSignalR = false;
+    this.ping = null;
+  }
+
+  get ligado() {
+    return this.ws.readyState === WebSocket.OPEN && !this.fechoSignalR;
   }
 
   async conectar(timeoutMs = 30000) {
@@ -447,7 +449,8 @@ class ClienteHub {
         reject(new Error('Erro no WebSocket'));
       };
       this.ws.onclose = () => {
-        if (!this.fechado) this.erroFecho = this.erroFecho || new Error('WebSocket fechado');
+        clearTimeout(timer);
+        reject(new Error('WebSocket fechado'));
       };
     });
 
@@ -467,14 +470,18 @@ class ClienteHub {
 
     this.ws.onmessage = (evento) => this.receber(String(evento.data));
     this.ws.onclose = () => {
-      this.fechado = true;
-      const erro = this.erroFecho || new Error('WebSocket fechado');
+      clearInterval(this.ping);
+      const erro = new Error('WebSocket fechado');
       this.esperaHandshake?.reject(erro);
       for (const pendente of this.pendentes.values()) pendente.reject(erro);
       this.pendentes.clear();
     };
     this.enviar({ protocol: 'json', version: 1 });
     await handshake;
+    // Mantém a ligação ativa durante o join e as fases de escrita.
+    this.ping = setInterval(() => {
+      if (this.ligado) this.enviar({ type: 6 });
+    }, 15000);
   }
 
   enviar(mensagem) {
@@ -482,6 +489,7 @@ class ClienteHub {
   }
 
   async invocar(alvo, argumentos, timeoutMs = 30000) {
+    if (!this.ligado) throw new Error('WebSocket fechado');
     const id = String(this.proximoId++);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -537,10 +545,14 @@ class ClienteHub {
     if (mensagem.type === 1 && this.aoEvento) {
       this.aoEvento(mensagem.target, mensagem.arguments?.[0], performance.now());
     }
+    if (mensagem.type === 7) {
+      this.fechoSignalR = true;
+      this.fechar();
+    }
   }
 
   fechar() {
-    this.fechado = true;
+    clearInterval(this.ping);
     try {
       this.ws.close();
     } catch {
@@ -591,46 +603,57 @@ async function ligarClientes(wsBase, code, contas, concorrencia) {
 
 // ---------- RNF01: eventos SignalR após escritas REST ----------
 
-function ligarRegistoEventos(clientes, fase) {
-  const latencias = [];
-  const pendentes = new Map();
+function ligarRegistoEventos({ ligados, total }, votosEsperados, chaveEvento) {
+  const escritas = new Map();
 
-  for (const cliente of clientes) {
-    cliente.contagem[fase] = 0;
+  for (const cliente of ligados) {
     cliente.aoEvento = (alvo, payload, agora) => {
-      if (alvo !== 'QuestionChanged' || !payload) return;
-      const chave = fase === 'perguntas' ? payload.text : payload.id;
-      const inicio = pendentes.get(chave);
-      if (inicio === undefined) return;
-      latencias.push(agora - inicio);
-      cliente.contagem[fase]++;
+      if (alvo !== 'QuestionChanged' || payload?.votes !== votosEsperados) return;
+      const escrita = escritas.get(chaveEvento(payload));
+      if (escrita && !escrita.entregas.has(cliente)) {
+        escrita.entregas.set(cliente, agora - escrita.inicio);
+      }
     };
   }
 
   return {
     registar(chave) {
-      pendentes.set(chave, performance.now());
+      escritas.set(chave, { inicio: performance.now(), entregas: new Map() });
     },
     apagar(chave) {
-      pendentes.delete(chave);
+      escritas.delete(chave);
     },
-    latencias,
-    esperar(esperadoPorCliente, timeoutMs = 20000) {
+    async resumir(timeoutMs = 20000) {
+      // Os pedidos REST já terminaram. Só restam as escritas bem-sucedidas.
+      const confirmadas = [...escritas.values()];
+      const ativos = ligados.filter((c) => c.ligado);
       const limite = performance.now() + timeoutMs;
-      return (async () => {
-        while (performance.now() < limite) {
-          const minimo = Math.min(...clientes.map((c) => c.contagem[fase]));
-          if (minimo >= esperadoPorCliente) return true;
-          await sleep(50);
-        }
-        return false;
-      })();
+      while (performance.now() < limite &&
+        confirmadas.some(({ entregas }) => ativos.some((c) => c.ligado && !entregas.has(c)))) {
+        await sleep(50);
+      }
+
+      for (const cliente of ligados) cliente.aoEvento = null;
+      const latencias = confirmadas.flatMap(({ entregas }) => [...entregas.values()]);
+      const totalEsperado = confirmadas.length * total;
+      const contagens = ligados.map((c) => confirmadas.filter(({ entregas }) => entregas.has(c)).length);
+      return {
+        esperadosPorCliente: confirmadas.length,
+        recebidosTodos: totalEsperado > 0 && latencias.length === totalEsperado,
+        minimoPorCliente: ligados.length === total ? Math.min(...contagens) : 0,
+        totalEsperado,
+        totalEntregas: latencias.length,
+        entregasEmFalta: totalEsperado - latencias.length,
+        foraDoLimiar: latencias.filter((ms) => ms > OBJETIVOS.rnf01Ms).length,
+        latenciaMs: resumirTempos(latencias),
+      };
     },
   };
 }
 
 async function criarPerguntas(code, alunos, clientes, opts) {
-  const registo = ligarRegistoEventos(clientes, 'perguntas');
+  // A dúvida nasce com o voto do autor.
+  const registo = ligarRegistoEventos(clientes, 1, (payload) => payload.text);
   const tempos = [];
   const erros = {};
   const ids = new Array(alunos.length).fill(null);
@@ -654,9 +677,6 @@ async function criarPerguntas(code, alunos, clientes, opts) {
     }
   });
 
-  const recebidosTodos = await registo.esperar(ok);
-  const eventosPorCliente = Math.min(...clientes.map((c) => c.contagem.perguntas));
-
   return {
     ids,
     resumo: {
@@ -664,56 +684,40 @@ async function criarPerguntas(code, alunos, clientes, opts) {
       ok,
       erros,
       ms: resumirTempos(tempos),
-      eventos: {
-        esperadosPorCliente: ok,
-        recebidosTodos,
-        minimoPorCliente: eventosPorCliente,
-        totalEntregas: registo.latencias.length,
-        latenciaMs: resumirTempos(registo.latencias),
-      },
+      eventos: await registo.resumir(),
     },
   };
 }
 
 async function votar(code, alunos, ids, clientes, opts) {
-  const registo = ligarRegistoEventos(clientes, 'votos');
+  // Só um aluno vota em cada dúvida, que passa de um para dois votos.
+  const registo = ligarRegistoEventos(clientes, 2, (payload) => payload.id);
   const tempos = [];
   const erros = {};
   let ok = 0;
 
   await mapPool(alunos, opts.concorrencia, async (aluno, i) => {
-    const alvo = ids[(i + 1) % ids.length] ?? ids.find((id) => id !== null);
+    const alvo = ids.length > 1 ? ids[(i + 1) % ids.length] : null;
     if (!alvo) {
-      erros['sem-pergunta'] = (erros['sem-pergunta'] || 0) + 1;
+      erros['sem-pergunta-de-outro-aluno'] = (erros['sem-pergunta-de-outro-aluno'] || 0) + 1;
       return;
     }
     registo.registar(alvo);
     const r = await pedidoHttp('POST', `/api/questions/${alvo}/votes`, { token: aluno.token });
     tempos.push(r.ms);
-    if (r.ok) ok++;
+    if (r.ok && r.json?.votes === 2) ok++;
     else {
       registo.apagar(alvo);
       erros[r.status] = (erros[r.status] || 0) + 1;
     }
   });
 
-  const recebidosTodos = await registo.esperar(ok);
-  const eventosPorCliente = Math.min(...clientes.map((c) => c.contagem.votos));
-
   return {
-    resumo: {
-      total: alunos.length,
-      ok,
-      erros,
-      ms: resumirTempos(tempos),
-      eventos: {
-        esperadosPorCliente: ok,
-        recebidosTodos,
-        minimoPorCliente: eventosPorCliente,
-        totalEntregas: registo.latencias.length,
-        latenciaMs: resumirTempos(registo.latencias),
-      },
-    },
+    total: alunos.length,
+    ok,
+    erros,
+    ms: resumirTempos(tempos),
+    eventos: await registo.resumir(),
   };
 }
 
@@ -725,12 +729,17 @@ async function guardarRelatorio(dados, caminho) {
 }
 
 function imprimirResumo(r) {
-  console.log('\n=== Objetivos ===');
-  for (const [id, o] of Object.entries(r.objetivos)) {
-    const valor = o.valorMs ?? o.alunosLigados;
-    const unidade = o.valorMs !== undefined ? 'ms' : 'alunos';
-    console.log(`${id}: ${o.cumprido ? 'CUMPRIDO' : 'NÃO CUMPRIDO'} — ${valor} ${unidade}`);
+  for (const [nome, fase] of Object.entries({ Perguntas: r.resultados.perguntas, Votos: r.resultados.votos })) {
+    console.log(`${nome}: ${fase.ok}/${fase.total} escritas, ` +
+      `${fase.eventos.totalEntregas}/${fase.eventos.totalEsperado} entregas únicas.`);
   }
+
+  const { RNF01, RNF07, RNF08 } = r.objetivos;
+  const formatarMs = (ms) => ms === null ? 'sem medição' : `${ms} ms`;
+  console.log('\n=== Objetivos ===');
+  console.log(`RNF01: ${RNF01.cumprido ? 'CUMPRIDO' : 'NÃO CUMPRIDO'} no cenário — máx. ${formatarMs(RNF01.valorMs)}`);
+  console.log(`RNF07: ${RNF07.alunosSimultaneos}/${RNF07.minimo} alunos simulados em simultâneo — validação parcial`);
+  console.log(`RNF08: ${formatarMs(RNF08.estimado4gMs)} estimados para 4G — validação em browser pendente`);
   console.log(`Duração total: ${(r.duracaoTotalMs / 1000).toFixed(1)} s`);
 }
 
