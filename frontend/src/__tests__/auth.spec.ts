@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { AxiosError } from 'axios'
+import { deferred } from './deferred'
 
 import router from '@/router'
 import { useAuthStore } from '@/stores/auth'
@@ -101,5 +102,43 @@ describe('Store de autenticação', () => {
     expect(auth.isAuthenticated).toBe(false)
     expect(auth.token).toBe('token-guardado')
     expect(sessionStorage.getItem('hermes_token')).toBe('token-guardado')
+  })
+
+  it.each([200, 401])('ignora um restauro tardio (%i) depois de iniciar outra sessão', async (status) => {
+    sessionStorage.setItem('hermes_token', 'token-antigo')
+    const auth = useAuthStore()
+    const response = deferred<typeof testUser>()
+    vi.mocked(getCurrentUser).mockReturnValueOnce(response.promise)
+
+    const restoring = auth.restoreSession()
+    expect(getCurrentUser).toHaveBeenCalledWith('token-antigo')
+    const newUser = { ...testUser, id: 2, email: 'outro@hermes.pt' }
+    auth.setSession({ token: 'token-novo', user: newUser })
+
+    if (status === 200) response.resolve(testUser)
+    else response.reject(Object.assign(new AxiosError('Unauthorized'), { response: { status } }))
+    await restoring
+
+    expect(auth.user).toEqual(newUser)
+    expect(auth.token).toBe('token-novo')
+    expect(sessionStorage.getItem('hermes_token')).toBe('token-novo')
+  })
+
+  it('partilha pedidos de validação e ignora uma resposta após o logout', async () => {
+    sessionStorage.setItem('hermes_token', 'token-guardado')
+    const auth = useAuthStore()
+    const response = deferred<typeof testUser>()
+    vi.mocked(getCurrentUser).mockReturnValueOnce(response.promise)
+
+    const restoring = auth.restoreSession()
+    const validating = auth.revalidateSession()
+    expect(getCurrentUser).toHaveBeenCalledOnce()
+    auth.logout()
+    response.resolve(testUser)
+    await Promise.all([restoring, validating])
+
+    expect(auth.user).toBeNull()
+    expect(auth.token).toBeNull()
+    expect(sessionStorage.getItem('hermes_token')).toBeNull()
   })
 })

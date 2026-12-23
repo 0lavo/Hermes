@@ -5,6 +5,8 @@ import HomeView from '../views/HomeView.vue'
 import DesignSystemTest from '../views/DesignSystemTest.vue'
 import LoginView from '../views/LoginView.vue'
 import RegisterView from '../views/RegisterView.vue'
+import ForgotPasswordView from '../views/ForgotPasswordView.vue'
+import VerifyEmailView from '../views/VerifyEmailView.vue'
 import MyRooms from '../views/MyRooms.vue'
 import SessionEndedView from '../views/SessionEndedView.vue'
 import StudentRoomView from '../views/StudentRoomView.vue'
@@ -67,11 +69,25 @@ const router = createRouter({
       path: '/login',
       name: 'login',
       component: LoginView,
+      meta: { guestOnly: true },
     },
     {
       path: '/register',
       name: 'register',
       component: RegisterView,
+      meta: { guestOnly: true },
+    },
+    {
+      path: '/forgot-password',
+      name: 'forgot-password',
+      component: ForgotPasswordView,
+      meta: { guestOnly: true },
+    },
+    {
+      path: '/verify-email',
+      name: 'verify-email',
+      component: VerifyEmailView,
+      meta: { guestOnly: true },
     },
     {
       path: '/MyRooms',
@@ -120,7 +136,7 @@ router.beforeEach(async (to) => {
     return '/login'
   }
 
-  if ((to.path === '/login' || to.path === '/register') && authStore.isAuthenticated) {
+  if (to.meta.guestOnly && authStore.isAuthenticated) {
     return '/MyRooms'
   }
 })

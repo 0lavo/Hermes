@@ -137,10 +137,10 @@ onUnmounted(() => {
 <template>
   <Teleport to="body">
     <Transition
-      enter-active-class="transition-opacity duration-200"
+      enter-active-class="transition-opacity duration-200 motion-reduce:transition-none"
       enter-from-class="opacity-0"
       enter-to-class="opacity-100"
-      leave-active-class="transition-opacity duration-150"
+      leave-active-class="transition-opacity duration-150 motion-reduce:transition-none"
       leave-from-class="opacity-100"
       leave-to-class="opacity-0"
     >
@@ -170,7 +170,7 @@ onUnmounted(() => {
               type="button"
               @click="emit('close')"
               aria-label="Fechar modal"
-              class="ml-auto -mr-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-muted hover:bg-panel-2 hover:text-ink cursor-pointer"
+              class="ml-auto -mr-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-muted hover:bg-panel-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-biro cursor-pointer"
             >
               <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
                 <path d="M6 6l12 12M18 6L6 18" />

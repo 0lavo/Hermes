@@ -1,8 +1,10 @@
+using System.Net;
 using System.Text;
 using Hermes.Api.Auth;
 using Hermes.Api.Data;
 using Hermes.Api.Hubs;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -190,6 +192,25 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
+if (app.Configuration["ReverseProxy:CaddyAddress"] is { } caddyAddress)
+{
+    if (!IPAddress.TryParse(caddyAddress, out var caddyIp) ||
+        caddyIp.Equals(IPAddress.Any) || caddyIp.Equals(IPAddress.IPv6Any))
+    {
+        throw new InvalidOperationException("ReverseProxy:CaddyAddress tem de ser o endereço IP do Caddy.");
+    }
+
+    var forwardedHeaders = new ForwardedHeadersOptions
+    {
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto,
+        ForwardLimit = 1
+    };
+    forwardedHeaders.KnownIPNetworks.Clear();
+    forwardedHeaders.KnownProxies.Clear();
+    forwardedHeaders.KnownProxies.Add(caddyIp);
+    app.UseForwardedHeaders(forwardedHeaders);
+}
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
@@ -214,7 +235,7 @@ app.UseAuthorization();
 app.UseRateLimiter();
 
 app.MapControllers();
-app.MapHub<RoomHub>("/hubs/rooms");
+app.MapHub<RoomHub>("/hubs/rooms", options => options.CloseOnAuthenticationExpiration = true);
 
 app.Run();
 

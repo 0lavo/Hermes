@@ -13,6 +13,9 @@ export const api = axios.create({
 })
 
 api.interceptors.request.use((config) => {
+  // Preserva o JWT explícito de /auth/me ou a opção false dos pedidos públicos.
+  if (config.headers.has('Authorization')) return config
+
   const auth = useAuthStore()
 
   if (auth.token) {
@@ -74,6 +77,13 @@ export function getRateLimitInfo(error: unknown): RateLimitErrorInfo | null {
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
+    if (error.response?.status === 401) {
+      const authorization = error.config?.headers.get('Authorization')
+      if (typeof authorization === 'string' && authorization.startsWith('Bearer ')) {
+        useAuthStore().invalidateSession(authorization.slice('Bearer '.length))
+      }
+    }
+
     const rateLimit = getRateLimitInfo(error)
 
     if (rateLimit && error.response) {

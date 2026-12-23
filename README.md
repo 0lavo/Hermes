@@ -26,6 +26,7 @@ Hermes/
 ├── frontend/               aplicação Vue + TypeScript
 ├── docs/                   documentação (modelo de dados, API, testes)
 ├── docker-compose.yml      SQL Server para desenvolvimento
+├── docker-compose.demo.yml aplicação completa em contentores (ambiente de teste)
 └── .env.example            modelo das variáveis de ambiente
 ```
 
@@ -117,6 +118,78 @@ Hermes/
    Antes de iniciar, configurar o Google Client ID no ficheiro `frontend/.env`.
 
    O frontend fica disponível em http://localhost:5173.
+
+## Ambiente de teste em contentores (servidor local)
+
+Corre a aplicação completa num PC para testes com utilizadores e demonstrações. Basta ter Docker com `docker compose`. O diagrama de implantação, as versões e as variáveis estão no [guia de implantação](docs/implantacao.md).
+
+```text
+browser ──HTTP──> web (Caddy, porta 8080) ──/api e /hubs──> api (.NET 10) ──> db (SQL Server 2022)
+                  └─ serve o frontend                        migrate: cria e atualiza as tabelas antes de a API arrancar
+```
+
+1. Criar o `.env` (ver `.env.example`) com `MSSQL_SA_PASSWORD`, `DEMO_JWT_KEY` e `DEMO_OTP_KEY`. As duas chaves são diferentes uma da outra e têm 32 ou mais caracteres (por exemplo, `openssl rand -base64 48`).
+
+2. Arrancar:
+
+   ```bash
+   docker compose -f docker-compose.demo.yml up -d --build
+   ```
+
+3. Abrir `http://localhost:8080` no próprio PC. Por defeito, só o Caddy publica uma porta e fica ligado a `127.0.0.1`. Para acesso de outros equipamentos, seguir os passos abaixo antes de arrancar.
+
+4. Não são enviados e-mails: o código de confirmação sai nos logs, com o e-mail mascarado (`a***@exemplo.pt`). Registar um participante de cada vez para não trocar códigos.
+
+   ```bash
+   docker compose -f docker-compose.demo.yml logs -f api
+   ```
+
+5. Parar com `docker compose -f docker-compose.demo.yml down`. O volume `hermes-demo_sqldata` mantém os dados.
+
+A API corre em `Development` e usa HTTP, pelo que as passwords circulam em claro na rede e os erros internos podem mostrar detalhes técnicos. Usar só contas e dados de teste. O login com Google está disponível em `localhost` com `VITE_GOOGLE_CLIENT_ID`. Em **My Rooms**, o botão de copiar o código da sala exige `localhost` ou HTTPS. Para publicação real, ver [Produção](#produção).
+
+### Acesso numa rede privada controlada
+
+Usar uma LAN privada e isolada, com apenas os equipamentos autorizados. Manter a porta sem encaminhamento no router e sem túneis públicos. No `.env`, definir `HERMES_BIND_IP` com o IPv4 privado da interface do PC nessa rede (ver `ipconfig`). Manter `127.0.0.1` para testes locais e evitar `0.0.0.0`, que publica em todas as interfaces.
+
+No Windows com Docker Desktop, confirmar que a interface está no perfil `Private`, com bloqueio de ligações de entrada por defeito, e que nenhuma regra mais abrangente permite essa porta ou o processo do Docker Desktop. Remover a regra antiga `Hermes demo` se tiver sido criada. Criar a regra num PowerShell como administrador, substituindo os endereços, a interface e a porta pelos valores da rede e do `.env`:
+
+```powershell
+New-NetFirewallRule -Name 'HermesDemoPrivate' -DisplayName 'Hermes demo (rede privada)' `
+  -Direction Inbound -Action Allow -Protocol TCP -Profile Private `
+  -InterfaceAlias 'Ethernet' -LocalAddress 192.168.50.10 -LocalPort 8080 `
+  -RemoteAddress 192.168.50.21,192.168.50.22
+```
+
+Usar os IPs dos equipamentos autorizados ou o CIDR da rede isolada, se todos os seus equipamentos estiverem autorizados. Em Linux, aplicar a restrição de origem também ao tráfego encaminhado para o Docker (`DOCKER-USER` quando se usa iptables). O Docker pode encaminhar a porta publicada antes de as regras do UFW se aplicarem. [Firewall no Windows](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule) · [Firewall no Docker](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+
+Antes da sessão, confirmar que o URL `http://<HERMES_BIND_IP>:<HERMES_PORT>` abre num equipamento autorizado e fica inacessível a partir de uma origem fora da lista. No fim, executar `docker compose -f docker-compose.demo.yml down`, remover a regra com `Remove-NetFirewallRule -Name 'HermesDemoPrivate'` e repor `HERMES_BIND_IP=127.0.0.1`.
+
+A API aceita `X-Forwarded-For` e `X-Forwarded-Proto` apenas do IP do Caddy na rede Docker `proxy`. O Caddy usa o IP da ligação que recebe para encaminhar o pedido. Se o host ou o Docker Desktop agregar os clientes sob um único IP, esses clientes partilham o limite. Confirmar a distinção de IPs no host escolhido antes de depender de limites separados numa sessão em rede. Se a sub-rede `172.30.98.0/29` colidir com uma rede do host, ajustar no Compose a sub-rede, o intervalo de atribuição dinâmica e o endereço fixo do Caddy, que deve ficar fora desse intervalo. [Cabeçalhos no Caddy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#headers) · [Rede no Docker Desktop](https://docs.docker.com/desktop/features/networking/)
+
+### Rollback da demo
+
+1. Antes de atualizar, registar a revisão a funcionar (`git rev-parse HEAD`) e guardar o `.env` e o backup em local protegido. Numa shell Bash (por exemplo, Git Bash no Windows), parar `web` e `api`, mantendo `db` em execução, para que o backup inclua todas as escritas da sessão:
+
+   ```bash
+   docker compose -f docker-compose.demo.yml stop web api
+   docker compose -f docker-compose.demo.yml exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b' <<'SQL'
+   BACKUP DATABASE [Hermes] TO DISK = N'/var/opt/mssql/hermes-pre-update.bak' WITH COPY_ONLY, INIT, CHECKSUM;
+   GO
+   SQL
+   docker compose -f docker-compose.demo.yml cp db:/var/opt/mssql/hermes-pre-update.bak ./hermes-pre-update.bak
+   ```
+
+2. Se a atualização falhar, executar `docker compose -f docker-compose.demo.yml down` na revisão atual para parar a stack e preservar o volume. Abrir a revisão anterior num checkout separado, copiar para lá o `.env` guardado e manter o nome de projeto Compose `hermes-demo` para voltar a usar o mesmo volume.
+3. Se a atualização tiver aplicado migrações incompatíveis, arrancar só a BD na revisão anterior (`docker compose -f docker-compose.demo.yml up -d --wait db`). O backup deve estar em `/var/opt/mssql/hermes-pre-update.bak` no volume preservado. Se necessário, copiá-lo de volta com `docker compose -f docker-compose.demo.yml cp` e confirmar que o SQL Server tem permissão de leitura. Numa sessão `sqlcmd` ligada à base `master`, executar o SQL abaixo. A reposição substitui a base de dados e perde as alterações posteriores ao backup. Se a base de dados já for compatível com a revisão anterior, manter os dados existentes.
+
+   ```sql
+   ALTER DATABASE [Hermes] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+   RESTORE DATABASE [Hermes] FROM DISK = N'/var/opt/mssql/hermes-pre-update.bak' WITH REPLACE, CHECKSUM;
+   ALTER DATABASE [Hermes] SET MULTI_USER;
+   ```
+
+4. Na revisão anterior, executar `docker compose -f docker-compose.demo.yml up -d --build`. Verificar com `docker compose -f docker-compose.demo.yml ps -a` que `migrate` terminou com código 0 e confirmar o carregamento da página, o login e a abertura de uma sala. Se a revisão anterior preceder a demo em contentores, retomar o procedimento de arranque dessa revisão e manter a stack da demo parada. Remover a regra de firewall da demo se o acesso em rede deixar de ser necessário.
 
 ## Base de dados e migrações
 
@@ -262,6 +335,18 @@ docker exec hermes-db /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQ
   -Q "ALTER DATABASE [HermesTests_00000000000000000000000000000000] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [HermesTests_00000000000000000000000000000000]"
 ```
 
+### Testes de carga e desempenho (T25)
+
+Os scripts em `scripts/carga/` usam a stack `hermes-carga`, com volume SQL próprio e acesso em `http://127.0.0.1:8081`. A configuração, o teste de fumo e os resultados estão em [docs/desempenho-t25.md](docs/desempenho-t25.md).
+
+```bash
+docker compose -p hermes-carga -f docker-compose.demo.yml -f docker-compose.carga.yml up -d --build
+./scripts/carga/preparar-contas.sh 200
+node scripts/carga/carga.mjs --estudantes 200
+```
+
+O último comando recebe o número de alunos em `--estudantes` e escreve o relatório em `test-results/carga.json`.
+
 ## Integração contínua (CI)
 
 O [workflow CI](.github/workflows/ci.yml) corre em cada pull request para `main` e em cada push na `main`. Executa três tarefas em paralelo no Ubuntu:
@@ -318,14 +403,15 @@ O hub só envia avisos do servidor para os clientes. Criar, votar e encerrar con
 |---|---|---|
 | `SessionEnded` | `{ code }` | O dono encerra a sala |
 | `QuestionChanged` | dúvida: `{ id, text, status, votes, author, createdAt, answeredAt }` | Dúvida criada, votada, com o voto retirado ou marcada como respondida (com `status: "answered"`, sai das pendentes e passa para as respondidas) |
-| `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos e saiu da lista |
+| `QuestionRemoved` | `{ id }` | A dúvida ficou sem votos ou foi removida pelo dono e saiu da lista |
 
 - **Anonimato:** alunos e professor veem o nome dos autores visíveis. O servidor devolve `author: null` para dúvidas anónimas em todos os clientes. A escolha fica registada no momento da submissão.
 - **Reconexão (RNF17):** os grupos perdem-se quando a ligação cai. Usar `withAutomaticReconnect()` e, no `onreconnected`, chamar o `JoinRoom` outra vez e voltar a pedir o `GET /api/sessions/{code}` (se vier `ended`, a sala encerrou durante a quebra) e o `GET /api/sessions/{code}/questions`: os eventos enviados durante a quebra não são repetidos.
 - **Limite do `JoinRoom` (T04):** a partir da 31.ª chamada num minuto, o `JoinRoom` dá `HubException` ("Demasiadas tentativas...") até a janela abrir de novo; a ligação não cai. A reconexão normal (um `JoinRoom` por reconexão) fica muito abaixo do limite.
 - **Revogação de token (issue #80):** depois de um reset de palavra-passe, o JWT antigo é recusado no handshake do hub (`OnTokenValidated`) e em cada invocação (`RevokedTokenHubFilter`); as ligações abertas desse utilizador são fechadas pelo kick em processo após o commit.
-- Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
+- Os eventos das dúvidas já são enviados: `QuestionChanged` ao criar, votar, retirar o voto e marcar como respondida, e `QuestionRemoved` quando a dúvida fica sem votos ou é removida pelo dono. O payload é igual para todos (sem `votedByMe`, que só vem no `GET`).
 - **Marcar como respondida (US06):** `PATCH /api/questions/{id}/status` com `{ "status": "answered" }`, só o dono. Devolve 200 `{ id, status }`, e marcar outra vez também dá 200. 403 se não for o dono, 404 se a dúvida não existe, 409 se foi removida ou a sessão terminou. As respondidas listam-se com `GET /api/sessions/{code}/questions?status=answered` (US11).
+- **Remover dúvida (US18):** `DELETE /api/questions/{id}`, só o dono. Devolve 204 e apaga a dúvida e os respetivos votos; a dúvida sai das listas e do histórico, e a sala recebe `QuestionRemoved`. Repetir o pedido numa dúvida já removida devolve 204 sem enviar outro evento. 403 se não for o dono, 404 se a dúvida não existe, 409 se a sessão terminou.
 
 ## Frontend
 
@@ -371,7 +457,10 @@ Para consultar a estrutura do frontend, as instruções de configuração e os t
 ## Documentação
 
 - [Permissões no servidor (US15)](docs/permissoes.md): como validar se um utilizador pode agir numa sala.
+- [Testes de carga e desempenho (T25)](docs/desempenho-t25.md): ambiente, metodologia e resultados dos testes de carga.
 - [Contrato da API (OpenAPI)](docs/openapi.json): especificação gerada pela API (`/openapi/v1.json`).
+- [Divergências As Built](docs/as-built.md): diferenças face ao desenho inicial.
+- [Diagrama de classes](docs/diagramas/classes.md), [diagramas de sequência](docs/diagramas/sequencia.md) e [diagrama de arquitetura](docs/diagramas/arquitetura.md): diagramas As Built em Mermaid.
 
 Para atualizar o contrato OpenAPI, arrancar a API e executar na raiz do repositório:
 

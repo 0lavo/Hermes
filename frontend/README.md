@@ -116,7 +116,8 @@ Para a autenticação Google funcionar:
 ### Funcionalidades implementadas
 
 - Login com email e palavra-passe.
-- Registo de novos utilizadores.
+- Registo com confirmação de e-mail por código.
+- Recuperação de palavra-passe por código.
 - Autenticação com Google.
 - Logout.
 - Proteção de rotas privadas através do Vue Router.
@@ -132,6 +133,8 @@ Para a autenticação Google funcionar:
 |---|---|---|
 | `/login` | Login com email/password ou Google | Público |
 | `/register` | Registo com email/password ou Google | Público |
+| `/forgot-password` | Pedido de código e redefinição da palavra-passe | Público |
+| `/verify-email` | Pedido de código e confirmação do e-mail | Público |
 | `/` | Página inicial pública do Hermes | Público |
 | `/MyRooms` | Listagem e gestão de salas e modal da US09 | Autenticado |
 | `/app` | Página de entrada numa sala | Autenticado |
@@ -139,7 +142,7 @@ Para a autenticação Google funcionar:
 | `/session-ended` | Sessão encerrada e entrada noutra sala | Autenticado |
 | `/test` | Página de testes do Design System | Público, durante o desenvolvimento |
 
-Se um utilizador sem sessão tentar aceder a uma rota privada, será redirecionado para `/login`. Se um utilizador autenticado tentar abrir `/login` ou `/register`, será redirecionado para `/MyRooms`.
+Se um utilizador sem sessão tentar aceder a uma rota privada, será redirecionado para `/login`. As quatro vistas de autenticação encaminham utilizadores com sessão iniciada para `/MyRooms`.
 
 ### Endpoints utilizados
 
@@ -148,17 +151,21 @@ Se um utilizador sem sessão tentar aceder a uma rota privada, será redireciona
 | POST | `/api/auth/register` | Criar conta |
 | POST | `/api/auth/login` | Iniciar sessão |
 | POST | `/api/auth/google` | Autenticar com Google |
+| POST | `/api/auth/email/request` | Pedir ou reenviar o código de confirmação |
+| POST | `/api/auth/email/confirm` | Confirmar o e-mail |
+| POST | `/api/auth/password/request` | Pedir ou reenviar o código de recuperação |
+| POST | `/api/auth/password/reset` | Redefinir a palavra-passe |
 | GET | `/api/auth/me` | Validar sessão e obter dados do utilizador |
 
-Os pedidos estão centralizados em `src/services/authService.ts`. O cliente Axios, definido em `src/services/api.ts`, acrescenta automaticamente o cabeçalho `Authorization: Bearer <token>` quando existe um token.
+Os pedidos estão centralizados em `src/services/authService.ts`. O cliente Axios, definido em `src/services/api.ts`, acrescenta o cabeçalho `Authorization: Bearer <token>` aos pedidos autenticados quando existe um token. Os pedidos públicos de autenticação seguem sem JWT.
 
 ### Login e Registo
 
 As páginas utilizam os componentes reutilizáveis do frontend.
 
-O Login permite iniciar sessão com email e palavra-passe. O Registo permite criar uma conta com nome, email e palavra-passe, incluindo validação da confirmação e do comprimento mínimo de 8 caracteres.
+O Registo valida a confirmação da palavra-passe e o comprimento de 8 a 100 caracteres. Após o `201`, abre a vista de confirmação de e-mail sem iniciar sessão. Um login local com credenciais válidas numa conta por confirmar devolve `403` e abre a mesma vista. Nesse caso, é possível pedir um código ou introduzir um código já recebido.
 
-Em caso de sucesso, o backend devolve uma resposta semelhante a esta:
+Após a confirmação, o utilizador volta ao Login. Um login bem-sucedido devolve uma resposta semelhante a esta:
 
 ```json
 {
@@ -172,6 +179,15 @@ Em caso de sucesso, o backend devolve uma resposta semelhante a esta:
 ```
 
 O exemplo é ilustrativo. Os dados do utilizador e o JWT são guardados na store do Pinia; o JWT é também colocado no `sessionStorage`. Depois da autenticação, o utilizador é redirecionado para `/MyRooms`.
+
+### Demonstração local de confirmação e recuperação
+
+1. Arranca o SQL Server e a API em `Development` com a migração `OtpRecuperacaoEmail` aplicada e `Email:Provider=Console`. Segue a configuração do [README da raiz](../README.md#confirmação-de-e-mail-recuperação-de-palavra-passe-e-códigos-otp-issue-80) e arranca o frontend com `npm run dev`.
+2. Cria uma conta de teste em `/register`. Na vista de confirmação, introduz o código de seis dígitos que aparece na consola local da API. Confirma que regressas ao Login e só entras nas salas depois de introduzir as credenciais.
+3. Termina a sessão. No Login, escolhe «Esqueceste-te da palavra-passe?», pede o código e verifica a mensagem genérica. Lê o código de recuperação na consola local da API, introduz a nova palavra-passe duas vezes e confirma. Verifica que a vista regressa ao Login e que consegues entrar com a nova palavra-passe.
+4. Repete um pedido após o intervalo de reenvio e usa o código mais recente emitido pela API. A resposta `202` indica aceitação do pedido. A emissão depende dos limites do servidor e a entrega depende do remetente.
+
+Na demonstração, os códigos aparecem apenas na consola da API. O frontend não os inclui em URLs, armazenamento do navegador ou logs. A T23 repete os dois fluxos no ambiente atualizado.
 
 ### Autenticação com Google
 

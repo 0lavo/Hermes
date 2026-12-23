@@ -87,6 +87,54 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
     }
 
     [Fact]
+    public async Task Delete_DoDono_AvisaASalaComQuestionRemoved()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var watcher = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code);
+        await watcher.JoinAsync(room.Code);
+        var question = await author.CreateQuestionAsync(room.Code, "Vai ser removida?");
+
+        await using var hub = await ConnectAsync(watcher, room.Code);
+        var removed = new TaskCompletionSource<RemovedPayload>();
+        hub.On<RemovedPayload>("QuestionRemoved", p => removed.TrySetResult(p));
+
+        (await owner.DeleteAsync($"/api/questions/{question.Id}")).EnsureSuccessStatusCode();
+
+        var payload = await removed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(question.Id, payload.Id);
+    }
+
+    [Fact]
+    public async Task Delete_Repetido_NaoEnviaOutroQuestionRemoved()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code);
+        var question = await author.CreateQuestionAsync(room.Code, "Só sai uma vez?");
+
+        await using var hub = await ConnectAsync(owner, room.Code);
+        var received = new TaskCompletionSource<RemovedPayload>();
+        var events = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        hub.On<RemovedPayload>("QuestionRemoved", p =>
+        {
+            events.Enqueue(p.Id);
+            received.TrySetResult(p);
+        });
+
+        (await owner.DeleteAsync($"/api/questions/{question.Id}")).EnsureSuccessStatusCode();
+        await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        (await owner.DeleteAsync($"/api/questions/{question.Id}")).EnsureSuccessStatusCode();
+
+        // Um evento do segundo DELETE chegaria antes da resposta desta invocação.
+        await hub.InvokeAsync("LeaveRoom", room.Code);
+        Assert.Equal(question.Id, Assert.Single(events));
+    }
+
+    [Fact]
     public async Task UpdateStatus_AvisaASalaComStatusAnswered()
     {
         var owner = await _factory.NewUserClientAsync();
@@ -206,16 +254,90 @@ public class QuestionEventsTests : IClassFixture<HermesApiFactory>
         await hub.InvokeAsync("JoinRoom", room.Code);
 
         var received = new System.Collections.Concurrent.ConcurrentQueue<int>();
-        hub.On<RemovedPayload>("QuestionRemoved", e => received.Enqueue(e.Id));
+        var current = new TaskCompletionSource();
+        hub.On<RemovedPayload>("QuestionRemoved", e =>
+        {
+            received.Enqueue(e.Id);
+            if (e.Id == 2) current.TrySetResult();
+        });
         // Simula um evento atrasado da sessão anterior antes do evento da nova sessão.
         await notifier.QuestionRemovedAsync(previous, 1);
         await notifier.QuestionRemovedAsync(ActiveSessionId(), 2);
-        await hub.InvokeAsync("LeaveRoom", room.Code);
+        // Os handlers correm depois de o InvokeAsync poder regressar: esperar pelo evento, que chega por ordem.
+        await current.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(2, Assert.Single(received));
     }
 
+    // T13: uma dúvida anónima não revela o autor em nenhum evento, nem ao professor.
+    [Fact]
+    public async Task DuvidaAnonima_NenhumEventoRevelaOAutor()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var author = await _factory.NewUserClientAsync("Maya Chen");
+        var voter = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await author.JoinAsync(room.Code, anonymous: true);
+        await voter.JoinAsync(room.Code, anonymous: false);
+
+        await using var hub = await ConnectAsync(owner, room.Code);
+        var events = new System.Collections.Concurrent.ConcurrentQueue<QuestionDto>();
+        var all = new TaskCompletionSource();
+        hub.On<QuestionDto>("QuestionChanged", q =>
+        {
+            events.Enqueue(q);
+            if (events.Count == 3) all.TrySetResult();
+        });
+
+        var question = await author.CreateQuestionAsync(room.Code, "Quem sou eu?");
+        (await voter.PostAsync($"/api/questions/{question.Id}/votes", null)).EnsureSuccessStatusCode();
+        (await owner.PatchAsJsonAsync($"/api/questions/{question.Id}/status", new { status = "answered" }))
+            .EnsureSuccessStatusCode();
+
+        await all.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.All(events, e => Assert.Null(e.Author));
+    }
+
     private sealed record RemovedPayload(int Id);
+
+    [Fact]
+    public async Task Sinalizacao_EmiteApenasAlteracoesEARespostaParaDonoEAluno()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code, anonymous: true);
+        var question = await student.CreateQuestionAsync(room.Code, "Dúvida anónima");
+
+        await using var ownerHub = await ConnectAsync(owner, room.Code);
+        await using var studentHub = await ConnectAsync(student, room.Code);
+        var ownerEvents = System.Threading.Channels.Channel.CreateUnbounded<QuestionDto>();
+        var studentEvents = System.Threading.Channels.Channel.CreateUnbounded<QuestionDto>();
+        ownerHub.On<QuestionDto>("QuestionChanged", q => { ownerEvents.Writer.TryWrite(q); });
+        studentHub.On<QuestionDto>("QuestionChanged", q => { studentEvents.Writer.TryWrite(q); });
+
+        var url = $"/api/questions/{question.Id}";
+        foreach (var flag in new[] { true, true, false, false, true })
+        {
+            (await owner.PatchAsJsonAsync($"{url}/clarification", new { needsClarification = flag }))
+                .EnsureSuccessStatusCode();
+        }
+        (await owner.PatchAsJsonAsync($"{url}/status", new { status = "answered" })).EnsureSuccessStatusCode();
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        foreach (var events in new[] { ownerEvents.Reader, studentEvents.Reader })
+        {
+            foreach (var (flag, status) in new[] { (true, "pending"), (false, "pending"), (true, "pending"), (false, "answered") })
+            {
+                var change = await events.ReadAsync(timeout.Token);
+                Assert.Equal(question.Id, change.Id);
+                Assert.Equal(flag, change.NeedsClarification);
+                Assert.Equal(status, change.Status);
+                Assert.Equal(1, change.Votes);
+                Assert.Null(change.Author);
+            }
+        }
+    }
 
     // Liga ao hub como o utilizador e entra no grupo da sala (o servidor de testes não tem WebSockets: long polling).
     private async Task<HubConnection> ConnectAsync(HttpClient user, string roomCode)

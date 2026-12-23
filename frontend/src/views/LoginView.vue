@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 
@@ -15,29 +15,47 @@ import HermesHeader from '@/components/ui/HermesHeader.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
+const loginNotice = authStore.loginNotice
+authStore.loginNotice = ''
 
 const email = ref('')
 const password = ref('')
 const isLoading = ref(false)
 const errorMessage = ref('')
+const request = new AbortController()
+
+onBeforeUnmount(() => {
+  request.abort()
+  password.value = ''
+})
 
 async function handleLogin() {
   if (isLoading.value) return
 
   errorMessage.value = ''
   isLoading.value = true
+  const submittedEmail = email.value.trim()
 
   try {
     const response = await login({
-      email: email.value.trim(),
+      email: submittedEmail,
       password: password.value,
-    })
+    }, request.signal)
 
+    if (request.signal.aborted) return
     authStore.setSession(response)
 
     await router.push({ name: 'MyRooms' })
   } catch (error) {
+    if (request.signal.aborted) return
     if (axios.isAxiosError<{ message?: string }>(error)) {
+      if (error.response?.status === 403) {
+        password.value = ''
+        authStore.pendingEmailConfirmation = { email: submittedEmail }
+        await router.push({ name: 'verify-email' })
+        return
+      }
+
       errorMessage.value =
         error.response?.data?.message ?? 'Não foi possível iniciar sessão. Tenta novamente.'
     } else {
@@ -55,11 +73,13 @@ async function handleGoogleCredential(idToken: string) {
   isLoading.value = true
 
   try {
-    const response = await loginWithGoogle(idToken)
+    const response = await loginWithGoogle(idToken, request.signal)
 
+    if (request.signal.aborted) return
     authStore.setSession(response)
     await router.push({ name: 'MyRooms' })
   } catch (error) {
+    if (request.signal.aborted) return
     if (axios.isAxiosError<{ message?: string }>(error)) {
       errorMessage.value =
         error.response?.data?.message ?? 'Não foi possível iniciar sessão com Google.'
@@ -83,12 +103,17 @@ async function handleGoogleCredential(idToken: string) {
 
         <h1 class="text-[26px] font-bold tracking-tight text-ink mb-6">Iniciar sessão</h1>
 
+        <p v-if="loginNotice" role="status" class="mb-5 rounded-lg bg-biro-soft p-3 text-sm text-ink">
+          {{ loginNotice }}
+        </p>
+
         <form class="flex flex-col gap-5" @submit.prevent="handleLogin">
           <BaseInput
             v-model="email"
             type="email"
             label="Email"
             placeholder="exemplo@email.com"
+            autocomplete="email"
             required
           />
 
@@ -101,6 +126,13 @@ async function handleGoogleCredential(idToken: string) {
             password-toggle
             required
           />
+
+          <RouterLink
+            :to="{ name: 'forgot-password' }"
+            class="self-start rounded-sm text-sm font-semibold text-biro underline-offset-4 hover:underline"
+          >
+            Esqueceste-te da palavra-passe?
+          </RouterLink>
 
           <p v-if="errorMessage" role="alert" class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen">
             {{ errorMessage }}

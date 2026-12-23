@@ -5,8 +5,8 @@ import App from '@/App.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import router from '@/router'
-import { getJoinedRooms, getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type JoinedRoom, type Room, type RoomDetails } from '@/services/roomService'
-import { answerQuestion, createQuestion, getQuestions, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
+import { createRoom, getJoinedRooms, getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type JoinedRoom, type Room, type RoomDetails } from '@/services/roomService'
+import { answerQuestion, createQuestion, getQuestions, setQuestionClarification, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
 import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
 
 vi.mock('@/stores/auth', () => ({
@@ -15,6 +15,7 @@ vi.mock('@/stores/auth', () => ({
   }),
 }))
 vi.mock('@/services/roomService', () => ({
+  createRoom: vi.fn<typeof createRoom>(),
   getJoinedRooms: vi.fn<typeof getJoinedRooms>(),
   getMyRooms: vi.fn<typeof getMyRooms>(),
   getRoomDetails: vi.fn<typeof getRoomDetails>(),
@@ -26,6 +27,7 @@ vi.mock('@/services/questionService', () => ({
   answerQuestion: vi.fn<typeof answerQuestion>(),
   createQuestion: vi.fn<typeof createQuestion>(),
   getQuestions: vi.fn<typeof getQuestions>(),
+  setQuestionClarification: vi.fn<typeof setQuestionClarification>(),
 }))
 vi.mock('@/services/signalRService', () => ({
   joinRoomGroup: vi.fn<typeof joinRoomGroup>(),
@@ -52,7 +54,7 @@ function details(roomCode: string, anonymous: boolean | null = false): RoomDetai
 function question(id: number, votes: number): QuestionItem {
   return {
     id, votes, text: `Question ${id}`, author: null, status: 'pending',
-    createdAt: '2026-01-01', answeredAt: null, votedByMe: false,
+    createdAt: '2026-01-01', answeredAt: null, votedByMe: false, needsClarification: false,
   }
 }
 
@@ -147,7 +149,7 @@ describe('Student classroom navigation', () => {
     expect(cards().map((card) => card.props('votes'))).toEqual([13, 8, 5, 1, 1, 7])
     const submitted = cards()[3]!
     expect(submitted.props('question')).toBe(valid)
-    expect(submitted.text()).toContain('Anonymous to peers')
+    expect(submitted.text()).toContain('Anonymous to teacher & peers')
     expect(cards()[4]?.props('question')).toBe('Another question')
     await submitted.get('button').trigger('click')
     expect(cards().some((card) => card.props('question') === valid)).toBe(false)
@@ -204,7 +206,7 @@ describe('Student classroom navigation', () => {
       expect(joinRoom).toHaveBeenCalledWith(code, false)
       expect(router.currentRoute.value.name).toBe('student-room')
       expect(wrapper.get('h1').text()).toBe('Computer Science')
-      expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Anonymous')
+      expect(wrapper.get('[aria-label="Room options"] [aria-live="polite"]').text()).toBe('Anonymous')
       expect(joinRoomGroup).toHaveBeenCalledExactlyOnceWith(code)
     },
   )
@@ -255,7 +257,7 @@ describe('Student classroom navigation', () => {
 
     expect(wrapper.get('textarea').element.value).toBe('')
     expect(wrapper.text()).not.toContain('Question 1')
-    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Visible')
+    expect(wrapper.get('[aria-label="Room options"] [aria-live="polite"]').text()).toBe('Visible')
     expect(leaveRoomGroup).toHaveBeenCalledExactlyOnceWith(code)
     expect(joinRoomGroup).toHaveBeenLastCalledWith(otherCode)
     expect(stopEnded).toHaveBeenCalledOnce()
@@ -303,10 +305,13 @@ describe('Student classroom navigation', () => {
   it('recovers identity via GET and changes it from the explicit join response', async () => {
     vi.mocked(getRoomDetails).mockResolvedValueOnce(details(code, true))
     await openRoom(code, false)
-    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Anonymous')
+    const identity = wrapper.get('[aria-label="Room options"] [aria-live="polite"]')
+    expect(identity.text()).toBe('Anonymous')
     expect(joinRoom).not.toHaveBeenCalled()
     vi.mocked(joinRoom).mockResolvedValue({ anonymous: false })
-    await button('Change').trigger('click')
+    const changeIdentity = wrapper.get('button[aria-label="Change identity (currently Anonymous)"]')
+    expect(changeIdentity.get('svg').attributes('aria-hidden')).toBe('true')
+    await changeIdentity.trigger('click')
     expect(wrapper.find('#join-room-code').exists()).toBe(false)
     expect(wrapper.findAll<HTMLInputElement>('input[type="radio"]')[1]!.element.checked).toBe(true)
     await wrapper.findAll('input[type="radio"]')[0]!.setValue()
@@ -314,8 +319,43 @@ describe('Student classroom navigation', () => {
     await flushPromises()
 
     expect(joinRoom).toHaveBeenCalledExactlyOnceWith(code, false)
-    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Visible')
+    expect(identity.text()).toBe('Visible')
+    expect(changeIdentity.attributes('aria-label')).toBe('Change identity (currently Visible)')
     expect(router.currentRoute.value.params.code).toBe(code)
+  })
+
+  it('copies the student room code with an icon button and announces success or failure', async () => {
+    await openRoom(code)
+    const writeText = vi.fn<(text: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('Clipboard unavailable'))
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }))
+    vi.useFakeTimers()
+
+    try {
+      const copy = wrapper.get(`button[aria-label="Copy room code ${code}"]`)
+      const feedback = wrapper.get('span.sr-only[aria-live="polite"]')
+      expect(copy.get('svg').attributes('aria-hidden')).toBe('true')
+      expect(copy.text()).toBe('')
+
+      await copy.trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(code)
+      expect(copy.attributes('title')).toBe('Copied!')
+      expect(feedback.text()).toBe('Room code copied to clipboard.')
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(copy.attributes('title')).toBe('Copy')
+      expect(feedback.text()).toBe('')
+
+      await copy.trigger('click')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(copy.attributes('title')).toBe('Failed')
+      expect(feedback.text()).toBe('Could not copy room code.')
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('filters SignalR events, resyncs on recovery, and uses the automatic leave on ending', async () => {
@@ -369,7 +409,7 @@ describe('Student classroom navigation', () => {
     expect(joinRoomGroup).toHaveBeenCalledTimes(2)
     expect(joinRoom).not.toHaveBeenCalled()
     expect(getQuestions).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('[aria-label="Room options"]').text()).toContain('Anonymous')
+    expect(wrapper.get('[aria-label="Room options"] [aria-live="polite"]').text()).toBe('Anonymous')
   })
 
   it('disallows opening the student view as the owner', async () => {
@@ -390,17 +430,26 @@ describe('Student classroom navigation', () => {
     expect(joinRoom).not.toHaveBeenCalled()
   })
 
-  it.each([[401, 'login'], [403, 'MyRooms'], [404, 'MyRooms']])(
+  it.each([403, 404])(
     'redirects an invalid classroom access (%s) without joining',
-    async (status, route) => {
+    async (status) => {
       vi.mocked(getRoomDetails).mockRejectedValueOnce({ isAxiosError: true, response: { status } })
       await openRoom(code)
-      expect(router.currentRoute.value.name).toBe(route)
+      expect(router.currentRoute.value.name).toBe('MyRooms')
       expect(joinRoomGroup).not.toHaveBeenCalled()
       expect(joinRoom).not.toHaveBeenCalled()
       expect(getQuestions).not.toHaveBeenCalled()
     },
   )
+
+  it('keeps the active session when a classroom request rejects without invalidating its JWT', async () => {
+    vi.mocked(getRoomDetails).mockRejectedValueOnce({ isAxiosError: true, response: { status: 401 } })
+    await openRoom(code)
+
+    expect(router.currentRoute.value.name).toBe('student-room')
+    expect(auth.logout).not.toHaveBeenCalled()
+    expect(joinRoomGroup).not.toHaveBeenCalled()
+  })
 
   it('moves an answered question below pending questions on a hub event and preserves its author and votes', async () => {
     await openRoom(code)
@@ -429,6 +478,29 @@ describe('Student classroom navigation', () => {
     expect(answered.text()).toContain('Answered')
     expect(answered.classes()).toEqual(expect.arrayContaining(['bg-panel-2', 'border-l-live']))
     expect(answered.get('button').element.disabled).toBe(true)
+  })
+
+  it('updates the student clarification badge on room events without exposing teacher actions', async () => {
+    let needsClarification = false
+    vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+      filter === 'pending' ? [{ ...question(1, 5), needsClarification }] : [],
+    )
+    await openRoom(code)
+    const changed = vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]
+    const card = () => wrapper.getComponent(StudentQuestionCard)
+
+    needsClarification = true
+    changed()
+    await flushPromises()
+    expect(card().text()).toContain('Needs clarification')
+    expect(card().text()).toContain('Anonymous')
+    expect(card().props('votes')).toBe(5)
+    expect(card().findAll('button')).toHaveLength(1)
+
+    needsClarification = false
+    changed()
+    await flushPromises()
+    expect(card().text()).not.toContain('Needs clarification')
   })
 
   it('selects one labelled panel at a time and supports keyboard navigation between all tabs', async () => {
@@ -527,6 +599,53 @@ describe('Student classroom navigation', () => {
     expect(getMyRooms).toHaveBeenCalledOnce()
   })
 
+  it('switches to My Rooms and shows the newly created room despite the Live filter and preview limit', async () => {
+    const existing = [1, 2, 3].map((index) => room(index, 'active', '2026-01-02'))
+    const created = room(4)
+    vi.mocked(getMyRooms).mockResolvedValue(existing)
+    vi.mocked(createRoom).mockResolvedValue(created)
+    await router.push('/MyRooms')
+    await flushPromises()
+    await wrapper.get('#room-filter').setValue('Live')
+    await roomTab('archives').trigger('click')
+
+    await button('Create a room').trigger('click')
+    const form = wrapper.get('[role="dialog"] form')
+    await form.get('input[placeholder="e.g. Introduction to Biology"]').setValue(created.name)
+    await form.trigger('submit')
+    await flushPromises()
+
+    expect(createRoom).toHaveBeenCalledExactlyOnceWith({ name: created.name, subject: undefined })
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(roomTab('my-rooms').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get<HTMLSelectElement>('#room-filter').element.value).toBe('all')
+    expect(roomTitles()).toEqual([existing[0]!.name, existing[1]!.name, created.name])
+    expect(wrapper.get('[role="status"]').text()).toBe('Room created successfully.')
+  })
+
+  it('keeps the created room when an earlier room list request resolves', async () => {
+    const created = room(2)
+    let resolveRooms!: (rooms: Room[]) => void
+    vi.mocked(getMyRooms).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveRooms = resolve }),
+    )
+    vi.mocked(createRoom).mockResolvedValue(created)
+    await router.push('/MyRooms?tab=joined')
+    await flushPromises()
+
+    await button('Create a room').trigger('click')
+    const form = wrapper.get('[role="dialog"] form')
+    await form.get('input[placeholder="e.g. Introduction to Biology"]').setValue(created.name)
+    await form.trigger('submit')
+    await flushPromises()
+    expect(roomTab('my-rooms').attributes('aria-selected')).toBe('true')
+    expect(roomTitles()).toEqual([created.name])
+
+    resolveRooms([room(1)])
+    await flushPromises()
+    expect(roomTitles()).toEqual([created.name, room(1).name])
+  })
+
   it.each([true, false])('confirms a rejoin without entering a code (anonymous=%s)', async (anonymous) => {
     vi.mocked(getJoinedRooms).mockResolvedValue([{ ...activeJoinedRoom, anonymous }])
     vi.mocked(joinRoom).mockResolvedValue({ anonymous })
@@ -617,6 +736,9 @@ describe('Student classroom navigation', () => {
     expect(startRoom).toHaveBeenCalledExactlyOnceWith(started.code)
     expect(router.currentRoute.value.path).toBe(`/dashboard/${started.code}`)
     expect(wrapper.get('h1').text()).toBe(started.name)
+    const copy = wrapper.get(`button[aria-label="Copy room code ${started.code}"]`)
+    expect(copy.text()).toBe('Copy')
+    expect(copy.element.parentElement?.textContent).toContain(started.code)
 
     await router.push('/MyRooms')
     await flushPromises()
@@ -705,7 +827,7 @@ describe('Student classroom navigation', () => {
     expect(cards[0]?.text()).toContain('Visible author')
     expect(cards[1]?.text()).toContain('Anonymous')
     expect(cards.flatMap((card) => card.findAll('button')).map((item) => item.text()))
-      .toEqual(['Mark as Answered'])
+      .toEqual(['Flag for clarification', 'Mark as Answered'])
     expect(button('Mark as Answered').element.disabled).toBe(false)
 
     vi.mocked(getQuestions).mockClear()
@@ -776,6 +898,43 @@ describe('Student classroom navigation', () => {
     changed()
     await flushPromises()
     expect(wrapper.text()).not.toContain('Question 2')
+  })
+
+  it('lets the teacher flag and clear a pending question and clears the badge on answering after a failed refresh', async () => {
+    const liveRoom = room(1, 'active')
+    vi.mocked(getMyRooms).mockResolvedValue([liveRoom])
+    let needsClarification = false
+    vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+      filter === 'pending' ? [{ ...question(1, 5), needsClarification }] : [],
+    )
+    vi.mocked(setQuestionClarification).mockImplementation(async (id, flag) => {
+      needsClarification = flag
+      return { id, needsClarification }
+    })
+    await router.push(`/dashboard/${liveRoom.code}`)
+    await flushPromises()
+
+    await button('Flag for clarification').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(StudentQuestionCard).text()).toContain('Needs clarification')
+    await button('Clear clarification flag').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(StudentQuestionCard).text()).not.toContain('Needs clarification')
+    expect(vi.mocked(setQuestionClarification).mock.calls).toEqual([[1, true], [1, false]])
+
+    await button('Flag for clarification').trigger('click')
+    await flushPromises()
+    vi.mocked(getQuestions).mockRejectedValue(new Error('Offline'))
+    vi.mocked(answerQuestion).mockResolvedValue({ id: 1, status: 'answered' })
+    await button('Mark as Answered').trigger('click')
+    await flushPromises()
+
+    const answered = wrapper.getComponent(StudentQuestionCard)
+    expect(answered.text()).toContain('Answered')
+    expect(answered.props('needsClarification')).toBe(false)
+    expect(answered.text()).not.toContain('Needs clarification')
+    expect(answered.props('votes')).toBe(5)
+    expect(answered.find('button').exists()).toBe(false)
   })
 
   it('disables the end confirmation while pending and lets the teacher retry after a failure', async () => {

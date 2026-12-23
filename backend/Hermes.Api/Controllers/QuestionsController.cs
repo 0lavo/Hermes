@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Hermes.Api.Controllers;
 
-// Dúvidas da sessão ativa (US07, US10, US13). Os votos entram no passo seguinte.
+// Dúvidas da sessão ativa (US07, US10, US13, US18). Os votos entram no passo seguinte.
 [ApiController]
 [Authorize]
 public class QuestionsController : ControllerBase
@@ -84,7 +84,8 @@ public class QuestionsController : ControllerBase
             1,
             question.IsAnonymous ? null : authorName,
             question.CreatedAt,
-            question.AnsweredAt);
+            question.AnsweredAt,
+            question.NeedsClarification);
 
         if (tx is not null)
         {
@@ -170,6 +171,7 @@ public class QuestionsController : ControllerBase
                 q.Status,
                 q.CreatedAt,
                 q.AnsweredAt,
+                q.NeedsClarification,
                 q.IsAnonymous,
                 AuthorName = q.Author.User.Name,
                 Votes = q.Votes.Count,
@@ -186,9 +188,84 @@ public class QuestionsController : ControllerBase
             r.IsAnonymous ? null : r.AuthorName,
             r.CreatedAt,
             r.AnsweredAt,
-            r.VotedByMe)).ToList();
+            r.VotedByMe,
+            r.NeedsClarification)).ToList();
 
         return Ok(items);
+    }
+
+    [HttpPatch("api/questions/{id:int}/clarification")]
+    [ProducesResponseType(typeof(QuestionClarificationResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateClarification(int id, UpdateQuestionClarificationRequest request)
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        return await WithDeadlockRetryAsync(() =>
+            UpdateClarificationOnceAsync(id, userId.Value, request.NeedsClarification));
+    }
+
+    private async Task<IActionResult> UpdateClarificationOnceAsync(int id, int userId, bool needsClarification)
+    {
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+            : null;
+
+        var question = await _db.Questions
+            .Include(q => q.Session).ThenInclude(s => s.Room)
+            .Include(q => q.Author).ThenInclude(p => p.User)
+            .FirstOrDefaultAsync(q => q.Id == id);
+        if (question is null)
+        {
+            return NotFound(new ErrorResponse("Dúvida não encontrada."));
+        }
+
+        var owner = await _access.CheckOwnerAsync(question.Session.Room.Code, userId);
+        if (owner.Result != AccessResult.Allowed)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden,
+                new ErrorResponse("Só o dono da sala pode alterar a sinalização de uma dúvida."));
+        }
+
+        if (question.Status != QuestionStatus.Pending || question.Session.EndedAt is not null)
+        {
+            return Conflict(new ErrorResponse("Só é possível sinalizar dúvidas pendentes de uma sessão ativa."));
+        }
+
+        var response = new QuestionClarificationResponse(id, needsClarification);
+        if (question.NeedsClarification == needsClarification)
+        {
+            return Ok(response);
+        }
+
+        var votes = await _db.Votes.CountAsync(v => v.QuestionId == id);
+        question.NeedsClarification = needsClarification;
+        await _db.SaveChangesAsync();
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync();
+        }
+
+        await _notifier.QuestionChangedAsync(question.SessionId, new QuestionDto(
+            question.Id,
+            question.Text,
+            StatusText(question.Status),
+            votes,
+            question.IsAnonymous ? null : question.Author.User.Name,
+            question.CreatedAt,
+            question.AnsweredAt,
+            question.NeedsClarification));
+
+        return Ok(response);
     }
 
     // O dono da sala marca uma dúvida como respondida (US06): sai das pendentes e passa para as
@@ -262,6 +339,7 @@ public class QuestionsController : ControllerBase
 
         question.Status = QuestionStatus.Answered;
         question.AnsweredAt = DateTime.UtcNow;
+        question.NeedsClarification = false;
         await _db.SaveChangesAsync();
 
         if (tx is not null)
@@ -276,9 +354,78 @@ public class QuestionsController : ControllerBase
             votes,
             question.IsAnonymous ? null : question.Author.User.Name,
             question.CreatedAt,
-            question.AnsweredAt));
+            question.AnsweredAt,
+            question.NeedsClarification));
 
         return Ok(new QuestionStatusResponse(question.Id, StatusText(question.Status)));
+    }
+
+    // O dono remove uma dúvida inadequada (US18): a dúvida sai das listas e os votos são apagados
+    // na mesma transação (uma dúvida removida nunca fica com votos). Repetir o DELETE numa dúvida
+    // já removida devolve 204 sem enviar outro evento. A sessão tem de estar ativa.
+    [HttpDelete("api/questions/{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var userId = User.GetUserId();
+        if (userId is null)
+        {
+            return Unauthorized();
+        }
+
+        return await WithDeadlockRetryAsync(() => DeleteOnceAsync(id, userId.Value));
+    }
+
+    private async Task<IActionResult> DeleteOnceAsync(int id, int userId)
+    {
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable)
+            : null;
+
+        var question = await _db.Questions
+            .Include(q => q.Session).ThenInclude(s => s.Room)
+            .FirstOrDefaultAsync(q => q.Id == id);
+        if (question is null)
+        {
+            return NotFound(new ErrorResponse("Dúvida não encontrada."));
+        }
+
+        var roomCode = question.Session.Room.Code;
+        var owner = await _access.CheckOwnerAsync(roomCode, userId);
+        if (owner.Result != AccessResult.Allowed)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden,
+                new ErrorResponse("Só o dono da sala pode remover dúvidas."));
+        }
+
+        if (question.Status == QuestionStatus.Removed)
+        {
+            return NoContent();
+        }
+
+        if (question.Session.EndedAt is not null)
+        {
+            return Conflict(new ErrorResponse("A sessão desta dúvida já terminou."));
+        }
+
+        var votes = await _db.Votes.Where(v => v.QuestionId == id).ToListAsync();
+        _db.Votes.RemoveRange(votes);
+        question.Status = QuestionStatus.Removed;
+        question.NeedsClarification = false;
+        await _db.SaveChangesAsync();
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync();
+        }
+
+        await _notifier.QuestionRemovedAsync(question.SessionId, id);
+
+        return NoContent();
     }
 
     // Os pedidos que escrevem na dúvida repetem depois de um deadlock (1205) e, se o conflito

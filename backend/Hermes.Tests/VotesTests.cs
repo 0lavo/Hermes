@@ -145,6 +145,24 @@ public class VotesTests : IClassFixture<HermesApiFactory>
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
 
+    [Fact]
+    public async Task AlunoDaSessaoAnterior_DepoisDeReabrir_NaoVotaNemListaSemVoltarAEntrar()
+    {
+        var owner = await _factory.NewUserClientAsync();
+        var student = await _factory.NewUserClientAsync();
+        var room = await owner.CreateActiveRoomAsync();
+        await student.JoinAsync(room.Code);
+        var question = await student.CreateQuestionAsync(room.Code, "Da aula anterior");
+        (await owner.PostAsync($"/api/sessions/{room.Code}/end", null)).EnsureSuccessStatusCode();
+        (await owner.PostAsync($"/api/sessions/{room.Code}/start", null)).EnsureSuccessStatusCode();
+
+        var url = $"/api/questions/{question.Id}/votes";
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.PostAsync(url, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await student.DeleteAsync(url)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await student.GetAsync($"/api/sessions/{room.Code}/questions")).StatusCode);
+    }
+
     // ---------- DELETE /api/questions/{id}/votes ----------
 
     [Fact]

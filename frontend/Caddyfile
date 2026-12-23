@@ -1,0 +1,14 @@
+# Front e API no mesmo endereço: o front usa /api e /hubs sem precisar de saber o IP do servidor.
+:80 {
+	handle /api/* {
+		reverse_proxy api:8080
+	}
+	handle /hubs/* {
+		reverse_proxy api:8080
+	}
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

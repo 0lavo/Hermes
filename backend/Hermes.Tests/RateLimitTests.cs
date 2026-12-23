@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Hermes.Api.Auth;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -12,8 +14,15 @@ public class RateLimitTests
 {
     // Os limites são apertados e cada teste tem a sua fábrica: o TestServer não tem IP de
     // cliente, por isso todos os pedidos caem na mesma partição e partilhariam a janela.
-    private sealed class TightLimitsFactory : HermesApiFactory
+    private sealed class TightLimitsFactory(string? caddyAddress = null) : HermesApiFactory
     {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["ReverseProxy:CaddyAddress"] = caddyAddress }));
+        }
+
         protected override void ConfigureRateLimits(RateLimitOptions limits)
         {
             limits.Login = new AuthEndpointRateLimit(2, 60);
@@ -117,6 +126,28 @@ public class RateLimitTests
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
         Assert.True(response.Headers.Contains("Retry-After"), "A resposta 429 deve trazer Retry-After.");
+    }
+
+    [Theory]
+    [InlineData("172.30.98.2", HttpStatusCode.Unauthorized)]
+    [InlineData("::ffff:172.30.98.2", HttpStatusCode.Unauthorized)]
+    [InlineData("172.30.98.3", HttpStatusCode.TooManyRequests)]
+    [InlineData("127.0.0.1", HttpStatusCode.TooManyRequests)]
+    public async Task Login_UsaIpEncaminhadoApenasPeloCaddy(string peerAddress, HttpStatusCode expected)
+    {
+        using var factory = new TightLimitsFactory(caddyAddress: "172.30.98.2");
+        using var client = factory.CreateClientFromIp(peerAddress);
+
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", $"198.51.100.10, {SchoolIp}");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(client)).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Forwarded-For");
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", $"198.51.100.11, {SchoolIp}");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await LoginAsync(client)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await LoginAsync(client)).StatusCode);
+
+        client.DefaultRequestHeaders.Remove("X-Forwarded-For");
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "203.0.113.11");
+        Assert.Equal(expected, (await LoginAsync(client)).StatusCode);
     }
 
     [Fact]

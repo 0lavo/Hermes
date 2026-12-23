@@ -1,0 +1,73 @@
+# Ambiente de teste num servidor local (T24). Separado do docker-compose.yml de desenvolvimento:
+# outro nome de projeto, outro volume e a base de dados sem porta aberta.
+name: hermes-demo
+
+x-api-env: &api-env
+  # Development para o e-mail poder sair na consola e a API aceitar HTTP. Não é um ambiente de produção.
+  ASPNETCORE_ENVIRONMENT: Development
+  Email__Provider: Console
+  ConnectionStrings__Default: "Server=db;Database=Hermes;User Id=sa;Password=${MSSQL_SA_PASSWORD:?definir no .env};TrustServerCertificate=True"
+  Jwt__Key: ${DEMO_JWT_KEY:?definir no .env}
+  Otp__HmacKey: ${DEMO_OTP_KEY:?definir no .env}
+
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD}
+    volumes:
+      - sqldata:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q 'SELECT 1'"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    image: hermes-demo-api
+    pull_policy: never
+    entrypoint: ["./efbundle"]
+    environment: *api-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    image: hermes-demo-api
+    environment:
+      <<: *api-env
+      ReverseProxy__CaddyAddress: &caddy-address 172.30.98.2
+    networks:
+      - default
+      - proxy
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+    ports:
+      - "${HERMES_BIND_IP:-127.0.0.1}:${HERMES_PORT:-8080}:80"
+    networks:
+      proxy:
+        ipv4_address: *caddy-address
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  sqldata:
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.30.98.0/29
+          # A atribuição dinâmica à API não pode ocupar o endereço fixo do Caddy.
+          ip_range: 172.30.98.4/30

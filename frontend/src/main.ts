@@ -16,7 +16,7 @@ app.use(pinia)
 
 const auth = useAuthStore(pinia)
 
-// Encerra o SignalR quando a sessão muda.
+// Encerra o SignalR quando a sessão muda e protege a rota que já está aberta.
 watch(
   () => auth.token,
   (token, previousToken) => {
@@ -24,6 +24,9 @@ watch(
       void disconnect().catch(() => {
         console.error('Erro ao encerrar a ligação SignalR.')
       })
+      if (!token && router.currentRoute.value.meta.requiresAuth) {
+        void router.replace({ name: 'login' })
+      }
     }
   },
   { flush: 'sync' },

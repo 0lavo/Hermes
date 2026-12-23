@@ -15,11 +15,9 @@ import { useRoomQuestions } from '@/composables/useRoomQuestions'
 import { QUESTION_MAX_LENGTH } from '@/questions/questionRules'
 import { getRoomDetails, type RoomDetails } from '@/services/roomService'
 import { useRoomLiveSync } from '@/composables/useRoomLiveSync'
-import { useAuthStore } from '@/stores/auth'
 
 const { code } = defineProps<{ code: string }>()
 const router = useRouter()
-const auth = useAuthStore()
 const draft = ref('')
 const room = ref<RoomDetails | null>(null)
 const roomError = ref('')
@@ -50,18 +48,14 @@ function isCurrentRoom() {
   return !disposed && !leaving && route.name === 'student-room' && route.params.code === code
 }
 
-async function redirect(name: 'login' | 'MyRooms' | 'session-ended') {
+async function redirect(name: 'MyRooms' | 'session-ended') {
   if (!isCurrentRoom()) return
   leaving = true
-  if (name === 'login') auth.logout()
   await router.replace({ name })
 }
 
 function handleAccessStatus(status: number | null) {
   switch (status) {
-    case 401:
-      void redirect('login')
-      return true
     case 403:
     case 404:
       void redirect('MyRooms')
@@ -167,22 +161,37 @@ onBeforeUnmount(() => {
         <div
           role="group"
           aria-label="Room options"
-          class="flex items-center justify-between gap-3 rounded-lg border border-rule bg-panel px-3.5 py-2 sm:justify-end"
+          class="inline-flex items-center gap-1 rounded-lg border border-biro bg-biro-soft px-2 py-1"
         >
-          <p aria-live="polite" class="text-sm text-muted">
-            Identity:
-            <span class="font-semibold text-ink">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
+          <p class="flex flex-col">
+            <span class="text-xs font-semibold text-muted">Identity</span>
+            <span class="inline-grid text-sm font-bold leading-tight text-biro">
+              <span aria-hidden="true" class="invisible col-start-1 row-start-1">Anonymous</span>
+              <span aria-live="polite" class="col-start-1 row-start-1">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
+            </span>
           </p>
           <BaseButton
             type="button"
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            class="shrink-0"
+            class="size-11 shrink-0 p-0! enabled:text-biro! enabled:hover:bg-panel!"
+            title="Change identity"
             :aria-label="room.anonymous ? 'Change identity (currently Anonymous)' : 'Change identity (currently Visible)'"
             :disabled="checkingSession || isSubmitting || isChangingIdentity"
             @click="isIdentityOpen = true"
           >
-            Change
+            <svg
+              aria-hidden="true"
+              class="size-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="m14 6 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11z" />
+            </svg>
           </BaseButton>
         </div>
       </RoomHeader>
@@ -257,6 +266,7 @@ onBeforeUnmount(() => {
             :voting="isVoting(question.id)"
             :disabled="checkingSession || Boolean(loadError)"
             :status="question.status"
+            :needs-clarification="question.needsClarification"
             @vote="toggleVote(question.id)"
           />
         </TransitionGroup>

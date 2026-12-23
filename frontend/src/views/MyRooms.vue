@@ -49,6 +49,7 @@ const rooms = ref<RoomExtended[]>([])
 const isLoading = ref(false)
 const roomsLoadError = ref('')
 const errorMessage = ref('')
+const createdRoomCode = ref<string | null>(null)
 const copiedKey = ref<string | null>(null)
 const pendingRoomActions = ref<Record<string, PendingRoomAction | undefined>>({})
 
@@ -236,9 +237,16 @@ const activeRooms = computed(() => {
   return filtered.sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))
 })
 
-const visibleRooms = computed(() =>
-  showAllRooms.value ? activeRooms.value : activeRooms.value.slice(0, roomPreviewLimit),
-)
+const visibleRooms = computed(() => {
+  if (showAllRooms.value) return activeRooms.value
+
+  const preview = activeRooms.value.slice(0, roomPreviewLimit)
+  const createdRoom = activeRooms.value.find((room) => room.code === createdRoomCode.value)
+  if (createdRoom && !preview.includes(createdRoom)) {
+    preview[roomPreviewLimit - 1] = createdRoom
+  }
+  return preview
+})
 
 watch(roomFilter, () => {
   showAllRooms.value = false
@@ -306,9 +314,14 @@ function formatDateTime(raw: string): string {
 async function loadRooms(showLoading = true) {
   if (showLoading) isLoading.value = true
   roomsLoadError.value = ''
+  const knownRoomCodes = new Set(rooms.value.map(({ code }) => code))
 
   try {
-    rooms.value = applyApiRooms(await getMyRooms())
+    const loadedRooms = applyApiRooms(await getMyRooms())
+    // A create response can arrive while this request is in flight.
+    for (const { code } of loadedRooms) knownRoomCodes.add(code)
+    const addedRooms = rooms.value.filter(({ code }) => !knownRoomCodes.has(code))
+    rooms.value = [...addedRooms, ...loadedRooms]
   } catch {
     roomsLoadError.value = 'Could not load rooms.'
   } finally {
@@ -357,6 +370,7 @@ function closeJoinModal() {
 function openCreateModal() {
   roomName.value = ''
   roomSubject.value = ''
+  createdRoomCode.value = null
   isCreateOpen.value = true
 }
 
@@ -383,8 +397,11 @@ async function handleCreateRoom() {
 
     created.status = normalizeStatus(created.status)
 
-    rooms.value = [created, ...rooms.value]
+    rooms.value = [created, ...rooms.value.filter((room) => room.code !== created.code)]
+    roomFilter.value = 'all'
+    selectedTab.value = 'my-rooms'
     closeCreateModal()
+    createdRoomCode.value = created.code
   } catch (err) {
     await handleApiError(err, 'Could not create room.')
   } finally {
@@ -617,7 +634,7 @@ onMounted(async () => {
 
       <BaseButton
         type="button"
-        variant="secondary"
+        variant="danger"
         @click="handleLogout"
       >
         Logout
@@ -662,6 +679,12 @@ onMounted(async () => {
       >
         {{ errorMessage }}
       </p>
+
+      <div role="status">
+        <p v-if="createdRoomCode" class="mb-6 rounded-lg bg-live-soft px-4 py-3 text-sm font-medium text-live">
+          Room created successfully.
+        </p>
+      </div>
 
       <div
         role="tablist"
@@ -713,13 +736,13 @@ onMounted(async () => {
           Loading rooms...
         </p>
 
-        <BaseCard v-else-if="roomsLoadError" class="flex flex-col items-center gap-3 py-10">
+        <BaseCard v-else-if="roomsLoadError" class="mb-4 flex flex-col items-center gap-3 py-10">
           <p role="alert" class="text-sm font-medium text-pen">{{ roomsLoadError }}</p>
           <BaseButton variant="secondary" size="sm" @click="loadRooms()">Try again</BaseButton>
         </BaseCard>
 
         <BaseCard
-          v-else-if="activeRooms.length === 0"
+          v-if="!isLoading && !roomsLoadError && activeRooms.length === 0"
           class="py-10 text-center"
         >
           <p class="text-sm font-medium text-muted">
@@ -728,7 +751,7 @@ onMounted(async () => {
         </BaseCard>
 
         <div
-          v-else
+          v-if="visibleRooms.length > 0"
           class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
         >
           <BaseCard
