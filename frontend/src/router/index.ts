@@ -11,6 +11,7 @@ import MyRooms from '../views/MyRooms.vue'
 import SessionEndedView from '../views/SessionEndedView.vue'
 import StudentRoomView from '../views/StudentRoomView.vue'
 import TeacherDashboardView from '../views/TeacherDashboardView.vue'
+import RoomHistoryView from '../views/RoomHistoryView.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const StudentRoomRoute = defineComponent({
@@ -31,6 +32,13 @@ const TeacherDashboardRoute = defineComponent({
   props: { code: { type: String, required: true } },
   setup(props) {
     return () => h(TeacherDashboardView, { code: props.code, key: props.code })
+  },
+})
+
+const RoomHistoryRoute = defineComponent({
+  props: { code: { type: String, required: true } },
+  setup(props) {
+    return () => h(RoomHistoryView, { code: props.code, key: props.code })
   },
 })
 
@@ -102,6 +110,13 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/rooms/:code([1-9][0-9]{5})/history',
+      name: 'room-history',
+      component: RoomHistoryRoute,
+      props: true,
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/session-ended',
       name: 'session-ended',
       component: SessionEndedView,
@@ -113,12 +128,10 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
 
-  // Recuperar a sessão caso exista um token guardado
   if (authStore.token && !authStore.user) {
     await authStore.restoreSession()
   }
 
-  // Proteger páginas privadas
   if (to.meta.requiresAuth && !authStore.isAuthenticated) {
     return '/login'
   }
