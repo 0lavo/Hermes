@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AxiosError } from 'axios'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import App from '@/App.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import router from '@/router'
-import { createRoom, getJoinedRooms, getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type JoinedRoom, type Room, type RoomDetails } from '@/services/roomService'
+import { archiveRoom, createRoom, deleteRoomPermanently, getJoinedRooms, getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type JoinedRoom, type Room, type RoomDetails } from '@/services/roomService'
 import { answerQuestion, createQuestion, getQuestions, setQuestionClarification, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
 import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
+import { deferred } from './deferred'
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({
@@ -15,7 +17,9 @@ vi.mock('@/stores/auth', () => ({
   }),
 }))
 vi.mock('@/services/roomService', () => ({
+  archiveRoom: vi.fn<typeof archiveRoom>(),
   createRoom: vi.fn<typeof createRoom>(),
+  deleteRoomPermanently: vi.fn<typeof deleteRoomPermanently>(),
   getJoinedRooms: vi.fn<typeof getJoinedRooms>(),
   getMyRooms: vi.fn<typeof getMyRooms>(),
   getRoomDetails: vi.fn<typeof getRoomDetails>(),
@@ -569,6 +573,60 @@ describe('Student classroom navigation', () => {
 
     await roomTab('my-rooms').trigger('click')
     expect(owned.findAll('h3').map((heading) => heading.text())).toEqual([liveRoom.name])
+  })
+
+  it('distinguishes loading, failure and an empty archive after retry', async () => {
+    const request = deferred<Room[]>()
+    vi.mocked(getMyRooms).mockReturnValueOnce(request.promise).mockResolvedValueOnce([])
+    await router.push('/MyRooms?tab=archives')
+    await flushPromises()
+
+    const archives = wrapper.get('#archives-panel')
+    expect(archives.get('[role="status"]').text()).toBe('Loading archived rooms...')
+    expect(archives.text()).not.toContain('No archived rooms yet.')
+
+    request.reject(new Error('request failed'))
+    await flushPromises()
+    expect(archives.find('[role="status"]').exists()).toBe(false)
+    expect(archives.get('[role="alert"]').text()).toBe('Could not load rooms.')
+    expect(archives.text()).not.toContain('No archived rooms yet.')
+
+    await archives.findAll('button').find((item) => item.text() === 'Try again')!.trigger('click')
+    await flushPromises()
+    expect(archives.find('[role="alert"]').exists()).toBe(false)
+    expect(archives.text()).toContain('No archived rooms yet.')
+    expect(getMyRooms).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    { status: 'ended', tab: '', label: 'Archive', service: archiveRoom, errorStatus: 409 },
+    { status: 'archived', tab: '?tab=archives', label: 'Delete permanently', service: deleteRoomPermanently, errorStatus: 403 },
+  ] as const)('shows a $label failure inside its confirmation modal and clears it on reopening', async ({
+    status, tab, label, service, errorStatus,
+  }) => {
+    const target = room(1, status)
+    vi.mocked(getMyRooms).mockResolvedValue([target])
+    const error = new AxiosError('request failed')
+    const message = 'Room state changed.'
+    Object.assign(error, { response: { status: errorStatus, data: { message } } })
+    vi.mocked(service).mockRejectedValueOnce(error)
+    await router.push(`/MyRooms${tab}`)
+    await flushPromises()
+
+    await button(label).trigger('click')
+    const dialog = () => wrapper.get('[role="dialog"]')
+    await dialog().findAll('button').find((item) => item.text() === label)!.trigger('click')
+    await flushPromises()
+
+    expect(service).toHaveBeenCalledExactlyOnceWith(target.code)
+    const expected = errorStatus === 409 ? message : 'You do not have permission to perform this action.'
+    expect(dialog().get('[role="alert"]').text()).toBe(expected)
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
+
+    await dialog().findAll('button').find((item) => item.text() === 'Cancel')!.trigger('click')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    await button(label).trigger('click')
+    expect(wrapper.get('[role="dialog"]').find('[role="alert"]').exists()).toBe(false)
   })
 
   it('retries a joined rooms error independently and shows the empty state', async () => {

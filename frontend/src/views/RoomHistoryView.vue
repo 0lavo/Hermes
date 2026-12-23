@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
 import HermesHeader from '@/components/ui/HermesHeader.vue'
@@ -13,19 +13,9 @@ import {
   type SessionHistoryDto,
   type SessionSummaryDto,
 } from '@/services/roomService'
-import {
-  connect,
-  joinRoomGroup,
-  leaveRoomGroup,
-  onRoomQuestionsChanged,
-  onRoomRecovery,
-  onSessionEnded,
-} from '@/services/signalRService'
-import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ code: string }>()
 const router = useRouter()
-const auth = useAuthStore()
 
 const sessions = ref<SessionSummaryDto[]>([])
 const selectedSessionId = ref<number | null>(null)
@@ -33,149 +23,74 @@ const sessionDetail = ref<SessionHistoryDto | null>(null)
 
 const loadingList = ref(false)
 const loadingDetail = ref(false)
-const errorMessage = ref('')
-const accessDenied = ref(false)
-const notFound = ref(false)
+const listError = ref<HistoryError | null>(null)
+const detailError = ref<HistoryError | null>(null)
+const listRetry = ref(0)
+const detailRetry = ref(0)
 
-let disposed = false
-let groupJoined = false
-const unsubscribe: (() => void)[] = []
-
-function resolveSessionId(item: SessionSummaryDto): number | null {
-  const candidate = item.sessionId ?? item.id
-  return typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : null
+interface HistoryError {
+  message: string
+  retryable: boolean
 }
 
-function resolveQuestionCount(item: SessionSummaryDto): number | null {
-  const candidate = item.questionCount ?? item.questionsCount ?? item.totalQuestions
-  return typeof candidate === 'number' && Number.isFinite(candidate) ? candidate : null
-}
-
-function handleHttpError(err: unknown, fallback: string) {
-  accessDenied.value = false
-  notFound.value = false
-
-  if (axios.isAxiosError(err)) {
-    const status = err.response?.status
-    if (status === 401) {
-      auth.logout()
-      void router.replace('/login')
-      return
-    }
-    if (status === 403) {
-      accessDenied.value = true
-      errorMessage.value = 'Não tens permissão para consultar o histórico desta sala.'
-      return
-    }
-    if (status === 404) {
-      notFound.value = true
-      errorMessage.value = 'Sala ou sessão não encontrada (pode ter sido eliminada).'
-      return
-    }
+function historyError(err: unknown, fallback: string): HistoryError {
+  const status = axios.isAxiosError(err) ? err.response?.status : undefined
+  if (status === 403) {
+    return { message: 'Não tens permissão para consultar o histórico desta sala.', retryable: false }
   }
-  errorMessage.value = fallback
-}
-
-async function loadSessions(preserveSelection = false) {
-  if (disposed) return
-  loadingList.value = true
-  errorMessage.value = ''
-
-  try {
-    const list = await getRoomHistory(props.code)
-    if (disposed) return
-
-    sessions.value = list
-    const validIds = list
-      .map(resolveSessionId)
-      .filter((id): id is number => id !== null)
-
-    if (preserveSelection && selectedSessionId.value !== null && validIds.includes(selectedSessionId.value)) {
-      await loadSessionDetail(selectedSessionId.value, true)
-      return
-    }
-
-    const firstId = validIds[0] ?? null
-    selectedSessionId.value = firstId
-    if (firstId === null) sessionDetail.value = null
-  } catch (err) {
-    if (disposed) return
-    sessionDetail.value = null
-    handleHttpError(err, 'Não foi possível carregar o histórico da sala.')
-  } finally {
-    if (!disposed) loadingList.value = false
+  if (status === 404) {
+    return { message: 'Sala ou sessão não encontrada (pode ter sido eliminada).', retryable: false }
   }
+  return { message: fallback, retryable: true }
 }
 
-async function loadSessionDetail(sessionId: number, silent = false) {
-  if (!Number.isFinite(sessionId) || disposed) return
+watch(
+  [() => props.code, listRetry],
+  async ([code], _, onCleanup) => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    const { signal } = controller
 
-  if (!silent) loadingDetail.value = true
-  errorMessage.value = ''
+    loadingList.value = true
+    listError.value = null
+    sessions.value = []
+    selectedSessionId.value = null
 
-  try {
-    const detail = await getSessionHistory(props.code, sessionId)
-    if (disposed || selectedSessionId.value !== sessionId) return
-    sessionDetail.value = detail
-  } catch (err) {
-    if (disposed) return
-    sessionDetail.value = null
-    handleHttpError(err, 'Não foi possível carregar os detalhes da sessão.')
-  } finally {
-    if (!disposed && !silent) loadingDetail.value = false
-  }
-}
-
-async function syncHistoryLive() {
-  if (disposed) return
-  await loadSessions(true)
-}
-
-async function setupSignalR() {
-  try {
-    await connect()
-    if (disposed) return
-    await joinRoomGroup(props.code)
-    if (disposed) return
-    groupJoined = true
-  } catch {
-    // Mantém a vista funcional via API mesmo que o hub não esteja disponível no momento.
-  }
-}
-
-watch(selectedSessionId, (id) => {
-  if (id !== null && Number.isFinite(id)) void loadSessionDetail(id)
-  else sessionDetail.value = null
-})
-
-onMounted(() => {
-  unsubscribe.push(
-    onRoomQuestionsChanged(() => {
-      void syncHistoryLive()
-    }),
-    onSessionEnded((event) => {
-      if (event.code === props.code) {
-        groupJoined = false
-        void syncHistoryLive()
+    try {
+      const list = await getRoomHistory(code, signal)
+      if (signal.aborted) return
+      sessions.value = list
+      selectedSessionId.value = list[0]?.id ?? null
+    } catch (err) {
+      if (!signal.aborted) {
+        listError.value = historyError(err, 'Não foi possível carregar o histórico da sala.')
       }
-    }),
-    onRoomRecovery((event) => {
-      if (event.code === props.code) {
-        void setupSignalR().then(() => syncHistoryLive())
-      }
-    }),
-  )
+    } finally {
+      if (!signal.aborted) loadingList.value = false
+    }
+  },
+  { immediate: true },
+)
 
-  void loadSessions()
-  void setupSignalR()
-})
+watch([() => props.code, selectedSessionId, detailRetry], async ([code, id], _, onCleanup) => {
+  sessionDetail.value = null
+  detailError.value = null
+  loadingDetail.value = id !== null
+  if (id === null) return
 
-onBeforeUnmount(() => {
-  disposed = true
-  for (const stop of unsubscribe) stop()
-  if (groupJoined) {
-    groupJoined = false
-    void leaveRoomGroup(props.code).catch(() => undefined)
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  const { signal } = controller
+
+  try {
+    const detail = await getSessionHistory(code, id, signal)
+    if (!signal.aborted) sessionDetail.value = detail
+  } catch (err) {
+    if (!signal.aborted) {
+      detailError.value = historyError(err, 'Não foi possível carregar os detalhes da sessão.')
+    }
+  } finally {
+    if (!signal.aborted) loadingDetail.value = false
   }
 })
 </script>
@@ -203,10 +118,10 @@ onBeforeUnmount(() => {
         A carregar sessões encerradas...
       </p>
 
-      <BaseCard v-else-if="errorMessage" class="p-6">
-        <p role="alert" class="text-sm font-medium text-pen">{{ errorMessage }}</p>
+      <BaseCard v-else-if="listError" class="p-6">
+        <p role="alert" class="text-sm font-medium text-pen">{{ listError.message }}</p>
         <div class="mt-4 flex flex-wrap gap-2">
-          <BaseButton v-if="!accessDenied && !notFound" variant="secondary" size="sm" @click="loadSessions()">
+          <BaseButton v-if="listError.retryable" variant="secondary" size="sm" @click="listRetry++">
             Tentar novamente
           </BaseButton>
           <BaseButton variant="primary" size="sm" @click="router.push({ name: 'MyRooms' })">
@@ -223,29 +138,30 @@ onBeforeUnmount(() => {
       <div v-else class="grid grid-cols-1 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <aside aria-label="Sessões encerradas" class="flex flex-col gap-2">
           <button
-            v-for="(s, idx) in sessions"
-            :key="resolveSessionId(s) ?? `session-${idx}`"
+            v-for="session in sessions"
+            :key="session.id"
             type="button"
-            :disabled="resolveSessionId(s) === null"
-            class="w-full cursor-pointer rounded-lg border px-4 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-            :class="selectedSessionId === resolveSessionId(s)
+            class="w-full cursor-pointer rounded-lg border px-4 py-3 text-left transition-colors"
+            :class="selectedSessionId === session.id
               ? 'border-biro bg-biro-soft text-ink'
               : 'border-rule bg-panel text-ink hover:bg-panel-2'"
-            @click="selectedSessionId = resolveSessionId(s)"
+            @click="selectedSessionId = session.id"
           >
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm font-semibold">
-                Sessão{{ resolveSessionId(s) !== null ? ` #${resolveSessionId(s)}` : '' }}
+                Sessão #{{ session.id }}
               </span>
               <span
-                v-if="resolveQuestionCount(s) !== null"
                 class="rounded-md bg-panel-2 px-2 py-1 text-xs font-semibold text-muted tabular-nums"
               >
-                {{ resolveQuestionCount(s) }} dúvidas
+                {{ session.questions }} dúvidas
               </span>
             </div>
             <p class="mt-1 text-xs text-muted tabular-nums">
-              {{ new Date(s.startedAt).toLocaleString('pt-PT') }}
+              Início <time :datetime="session.startedAt">{{ new Date(session.startedAt).toLocaleString('pt-PT') }}</time>
+            </p>
+            <p class="mt-1 text-xs text-muted tabular-nums">
+              Fim <time :datetime="session.endedAt">{{ new Date(session.endedAt).toLocaleString('pt-PT') }}</time>
             </p>
           </button>
         </aside>
@@ -254,6 +170,19 @@ onBeforeUnmount(() => {
           <p v-if="loadingDetail" role="status" class="text-sm text-muted">
             A carregar dúvidas da sessão...
           </p>
+
+          <BaseCard v-else-if="detailError" class="p-6">
+            <p role="alert" class="text-sm font-medium text-pen">{{ detailError.message }}</p>
+            <BaseButton
+              v-if="detailError.retryable"
+              class="mt-4"
+              variant="secondary"
+              size="sm"
+              @click="detailRetry++"
+            >
+              Tentar novamente
+            </BaseButton>
+          </BaseCard>
 
           <template v-else-if="sessionDetail">
             <BaseCard v-if="sessionDetail.questions.length === 0" class="p-6 text-center">

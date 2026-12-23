@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { useAuthStore } from '@/stores/auth'
@@ -121,6 +121,8 @@ const isEnding = ref(false)
 
 const roomToArchive = ref<RoomExtended | null>(null)
 const roomToDelete = ref<RoomExtended | null>(null)
+const archiveError = ref('')
+const deleteError = ref('')
 
 const dateFilter = ref<'all' | 'today' | 'week' | 'month'>('all')
 const pageSize = 4
@@ -191,32 +193,31 @@ function isRoomBusy(code: string, action?: PendingRoomAction): boolean {
   return action ? current === action : Boolean(current)
 }
 
-async function handleApiError(err: unknown, fallback: string): Promise<void> {
+async function handleApiError(
+  err: unknown,
+  fallback: string,
+  error: Ref<string> = errorMessage,
+): Promise<void> {
   if (axios.isAxiosError(err)) {
     const status = err.response?.status
-    if (status === 401) {
-      authStore.logout()
-      await router.replace('/login')
-      return
-    }
     if (status === 403) {
-      errorMessage.value = 'You do not have permission to perform this action.'
+      error.value = 'You do not have permission to perform this action.'
       return
     }
     if (status === 404) {
-      errorMessage.value = 'Room not found (it may have been deleted).'
+      error.value = 'Room not found (it may have been deleted).'
       await loadRooms(false)
       await loadJoinedRooms()
       return
     }
     if (status === 409) {
-      errorMessage.value =
+      error.value =
         (err.response?.data as { message?: string } | undefined)?.message ||
         'Action conflicts with the current room state (e.g., an active session is running).'
       return
     }
   }
-  errorMessage.value = fallback
+  error.value = fallback
 }
 
 const firstName = computed(() => {
@@ -474,6 +475,7 @@ async function confirmEndRoom() {
 function requestArchiveRoom(room: RoomExtended) {
   if (normalizeStatus(room.status) === 'Live' || isRoomBusy(room.code)) return
   errorMessage.value = ''
+  archiveError.value = ''
   roomToArchive.value = room
 }
 
@@ -487,7 +489,7 @@ async function confirmArchiveRoom() {
   if (!target || isRoomBusy(target.code)) return
 
   setPendingAction(target.code, 'archive')
-  errorMessage.value = ''
+  archiveError.value = ''
 
   try {
     const updated = await archiveRoom(target.code)
@@ -500,7 +502,7 @@ async function confirmArchiveRoom() {
     roomToArchive.value = null
     await loadJoinedRooms()
   } catch (err) {
-    await handleApiError(err, 'Could not archive room. Please try again.')
+    await handleApiError(err, 'Could not archive room. Please try again.', archiveError)
   } finally {
     setPendingAction(target.code, undefined)
   }
@@ -530,6 +532,7 @@ async function handleRestoreRoom(room: RoomExtended) {
 function requestDeletePermanent(room: RoomExtended) {
   if (normalizeStatus(room.status) !== 'Archived' || isRoomBusy(room.code)) return
   errorMessage.value = ''
+  deleteError.value = ''
   roomToDelete.value = room
 }
 
@@ -543,7 +546,7 @@ async function confirmDeletePermanent() {
   if (!target || isRoomBusy(target.code)) return
 
   setPendingAction(target.code, 'delete')
-  errorMessage.value = ''
+  deleteError.value = ''
 
   try {
     await deleteRoomPermanently(target.code)
@@ -552,7 +555,7 @@ async function confirmDeletePermanent() {
     roomToDelete.value = null
     await loadJoinedRooms()
   } catch (err) {
-    await handleApiError(err, 'Could not delete room permanently. Please try again.')
+    await handleApiError(err, 'Could not delete room permanently. Please try again.', deleteError)
   } finally {
     setPendingAction(target.code, undefined)
   }
@@ -960,7 +963,7 @@ onMounted(async () => {
               type="button"
               variant="secondary"
               class="w-full sm:w-auto"
-              :disabled="archivedRooms.length === 0"
+              :disabled="isLoading || Boolean(roomsLoadError) || archivedRooms.length === 0"
               @click="handleExportCsv"
             >
               Export All (.CSV)
@@ -968,7 +971,15 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="overflow-hidden rounded-xl border border-rule bg-panel">
+        <BaseCard v-if="isLoading" class="py-10 text-center">
+          <p role="status" class="text-sm text-muted">Loading archived rooms...</p>
+        </BaseCard>
+        <BaseCard v-else-if="roomsLoadError" class="flex flex-col items-center gap-3 py-10">
+          <p role="alert" class="text-sm font-medium text-pen">{{ roomsLoadError }}</p>
+          <BaseButton variant="secondary" size="sm" @click="loadRooms()">Try again</BaseButton>
+        </BaseCard>
+
+        <div v-else class="overflow-hidden rounded-xl border border-rule bg-panel">
           <div class="divide-y divide-rule md:hidden">
             <div
               v-if="archivedRooms.length === 0"
@@ -1255,6 +1266,10 @@ onMounted(async () => {
         <strong class="text-ink">{{ roomToArchive?.name }}</strong>? It will be moved to Archives without losing its data.
       </p>
 
+      <p v-if="archiveError" role="alert" class="mb-5 text-sm font-medium text-pen">
+        {{ archiveError }}
+      </p>
+
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
         <BaseButton
           type="button"
@@ -1287,6 +1302,10 @@ onMounted(async () => {
       <p class="text-sm text-graphite mb-5">
         This action cannot be undone. Are you sure you want to permanently delete
         <strong class="text-ink">{{ roomToDelete?.name }}</strong> and all its history?
+      </p>
+
+      <p v-if="deleteError" role="alert" class="mb-5 text-sm font-medium text-pen">
+        {{ deleteError }}
       </p>
 
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">

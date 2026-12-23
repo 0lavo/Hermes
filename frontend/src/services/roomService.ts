@@ -1,4 +1,5 @@
 import { api } from './api'
+import type { Question } from './questionService'
 
 export type RoomStatus = 'created' | 'active' | 'ended' | 'archived'
 
@@ -38,32 +39,20 @@ export interface RoomDetails {
   anonymous: boolean | null
 }
 
-export interface HistoryQuestion {
+interface ClosedSession {
   id: number
-  text: string
-  status: 'pending' | 'answered'
-  votes: number
-  author: string | null
-  createdAt: string
-  answeredAt: string | null
+  startedAt: string
+  endedAt: string
 }
 
-export interface SessionSummaryDto {
-  id?: number
-  sessionId?: number
-  startedAt: string
-  endedAt: string | null
-  questionCount?: number
-  questionsCount?: number
-  totalQuestions?: number
+export interface SessionSummaryDto extends ClosedSession {
+  participants: number
+  questions: number
+  answeredQuestions: number
 }
 
-export interface SessionHistoryDto {
-  id?: number
-  sessionId?: number
-  startedAt: string
-  endedAt: string | null
-  questions: HistoryQuestion[]
+export interface SessionHistoryDto extends ClosedSession {
+  questions: Question[]
 }
 
 export async function getRoomDetails(code: string, signal?: AbortSignal): Promise<RoomDetails> {
@@ -121,9 +110,13 @@ export async function deleteRoomPermanently(code: string): Promise<void> {
   await api.delete(`/sessions/${encodeURIComponent(code)}`)
 }
 
-export async function getRoomHistory(code: string): Promise<SessionSummaryDto[]> {
+export async function getRoomHistory(
+  code: string,
+  signal?: AbortSignal,
+): Promise<SessionSummaryDto[]> {
   const { data } = await api.get<SessionSummaryDto[]>(
     `/sessions/${encodeURIComponent(code)}/history`,
+    { signal },
   )
   return data
 }
@@ -131,9 +124,11 @@ export async function getRoomHistory(code: string): Promise<SessionSummaryDto[]>
 export async function getSessionHistory(
   code: string,
   sessionId: number,
+  signal?: AbortSignal,
 ): Promise<SessionHistoryDto> {
   const { data } = await api.get<SessionHistoryDto>(
     `/sessions/${encodeURIComponent(code)}/history/${sessionId}`,
+    { signal },
   )
   return data
 }

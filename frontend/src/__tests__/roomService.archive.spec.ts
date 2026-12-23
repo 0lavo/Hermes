@@ -6,6 +6,8 @@ import {
   getRoomHistory,
   getSessionHistory,
   restoreRoom,
+  type SessionHistoryDto,
+  type SessionSummaryDto,
 } from '@/services/roomService'
 
 describe('roomService archive & history endpoints', () => {
@@ -56,22 +58,30 @@ describe('roomService archive & history endpoints', () => {
   })
 
   it('fetches room history summary and session detail', async () => {
-    const summaries = [
-      { sessionId: 3002, startedAt: '2026-12-21T21:30:20Z', endedAt: '2026-12-21T22:00:00Z', questionCount: 2 },
+    const summaries: SessionSummaryDto[] = [
+      {
+        id: 3002,
+        startedAt: '2026-12-21T21:30:20Z',
+        endedAt: '2026-12-21T22:00:00Z',
+        participants: 2,
+        questions: 1,
+        answeredQuestions: 0,
+      },
     ]
-    const detail = {
-      sessionId: 3002,
+    const detail: SessionHistoryDto = {
+      id: 3002,
       startedAt: '2026-12-21T21:30:20Z',
       endedAt: '2026-12-21T22:00:00Z',
       questions: [
         {
           id: 1,
           text: 'Anonymous question',
-          status: 'pending' as const,
+          status: 'pending',
           votes: 5,
           author: null,
           createdAt: '2026-12-21T21:35:00Z',
           answeredAt: null,
+          needsClarification: false,
         },
       ],
     }
@@ -81,12 +91,13 @@ describe('roomService archive & history endpoints', () => {
       .mockResolvedValueOnce({ data: summaries })
       .mockResolvedValueOnce({ data: detail })
 
-    const list = await getRoomHistory('985763')
-    const session = await getSessionHistory('985763', 3002)
+    const { signal } = new AbortController()
+    const list = await getRoomHistory('985763', signal)
+    const session = await getSessionHistory('985763', list[0]!.id, signal)
 
-    expect(getSpy).toHaveBeenNthCalledWith(1, '/sessions/985763/history')
-    expect(getSpy).toHaveBeenNthCalledWith(2, '/sessions/985763/history/3002')
-    expect(list).toHaveLength(1)
-    expect(session.questions[0]?.author).toBeNull()
+    expect(getSpy).toHaveBeenNthCalledWith(1, '/sessions/985763/history', { signal })
+    expect(getSpy).toHaveBeenNthCalledWith(2, '/sessions/985763/history/3002', { signal })
+    expect(list).toEqual(summaries)
+    expect(session).toEqual(detail)
   })
 })

@@ -105,6 +105,44 @@ describe('Revogação de sessões no frontend', () => {
     expect(router.currentRoute.value.name).toBe('app-home')
   })
 
+  it.each([
+    { path: '/MyRooms', endpoint: '/sessions/985763/archive', name: 'MyRooms' },
+    { path: '/rooms/985763/history', endpoint: '/sessions/985763/history', name: 'room-history' },
+  ])('mantém a sessão e a rota $name quando a API rejeita o JWT anterior', async ({ path, endpoint, name }) => {
+    const started = deferred<InternalAxiosRequestConfig>()
+    const response = deferred<never>()
+    api.defaults.adapter = async (config) => {
+      if (config.url === endpoint) {
+        started.resolve(config)
+        return response.promise
+      }
+
+      const data = config.url === '/sessions'
+        ? [{ code: '985763', name: 'Sala de teste', status: 'ended', createdAt: '2026-01-01', lastActivityAt: '2026-01-01' }]
+        : []
+      return { config, status: 200, statusText: 'OK', data, headers: {} }
+    }
+    await router.push(path)
+    await flushPromises()
+
+    if (name === 'MyRooms') {
+      Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Archive')!.click()
+      await flushPromises()
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((button) => button.textContent?.trim() === 'Archive')!.click()
+    }
+    const config = await started.promise
+    expect(config.headers.get('Authorization')).toBe('Bearer jwt-atual')
+    useAuthStore().setSession({ user, token: 'jwt-novo' })
+    vi.mocked(disconnect).mockClear()
+
+    response.reject(httpError(config, 401))
+    await flushPromises()
+
+    expect(useAuthStore().token).toBe('jwt-novo')
+    expect(disconnect).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.name).toBe(name)
+  })
+
   it('mantém a sessão quando um pedido público de Login devolve 401', async () => {
     api.defaults.adapter = async (config) => {
       expect(config.headers.toJSON().Authorization).toBeUndefined()
