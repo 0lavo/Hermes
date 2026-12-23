@@ -335,6 +335,18 @@ docker exec hermes-db /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQ
   -Q "ALTER DATABASE [HermesTests_00000000000000000000000000000000] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [HermesTests_00000000000000000000000000000000]"
 ```
 
+### Testes de carga e desempenho (T25)
+
+Os scripts em `scripts/carga/` usam a stack `hermes-carga`, com volume SQL próprio e acesso em `http://127.0.0.1:8081`. A configuração, o teste de fumo e os resultados estão em [docs/desempenho-t25.md](docs/desempenho-t25.md).
+
+```bash
+docker compose -p hermes-carga -f docker-compose.demo.yml -f docker-compose.carga.yml up -d --build
+./scripts/carga/preparar-contas.sh 200
+node scripts/carga/carga.mjs --estudantes 200
+```
+
+O último comando recebe o número de alunos em `--estudantes` e escreve o relatório em `test-results/carga.json`.
+
 ## Integração contínua (CI)
 
 O [workflow CI](.github/workflows/ci.yml) corre em cada pull request para `main` e em cada push na `main`. Executa três tarefas em paralelo no Ubuntu:
@@ -445,6 +457,7 @@ Para consultar a estrutura do frontend, as instruções de configuração e os t
 ## Documentação
 
 - [Permissões no servidor (US15)](docs/permissoes.md): como validar se um utilizador pode agir numa sala.
+- [Testes de carga e desempenho (T25)](docs/desempenho-t25.md): ambiente, metodologia e resultados dos testes de carga.
 - [Contrato da API (OpenAPI)](docs/openapi.json): especificação gerada pela API (`/openapi/v1.json`).
 - [Divergências As Built](docs/as-built.md): diferenças face ao desenho inicial.
 - [Diagrama de classes](docs/diagramas/classes.md), [diagramas de sequência](docs/diagramas/sequencia.md) e [diagrama de arquitetura](docs/diagramas/arquitetura.md): diagramas As Built em Mermaid.
