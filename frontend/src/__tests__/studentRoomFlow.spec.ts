@@ -456,7 +456,7 @@ describe('Student classroom navigation', () => {
     expectSelected(1)
     await roomTab('joined-rooms').trigger('keydown', { key: 'End' })
     expectSelected(2)
-    expect(panels[2]?.text()).toContain('Archived sessions are not available yet.')
+    expect(panels[2]?.text()).toContain('No archived rooms yet.')
     await roomTab('archives').trigger('keydown', { key: 'Home' })
     expectSelected(0)
     await roomTab('my-rooms').trigger('keydown', { key: 'ArrowLeft' })

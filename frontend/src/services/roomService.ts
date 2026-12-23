@@ -7,6 +7,7 @@ export interface Room {
   name: string
   subject?: string
   status: RoomStatus
+  archivedAt?: string | null
   createdAt: string
   lastActivityAt: string
 }
@@ -14,7 +15,7 @@ export interface Room {
 export interface JoinedRoom {
   code: string
   name: string
-  status: 'active' | 'ended'
+  status: 'active' | 'ended' | 'archived'
   ownerName: string
   anonymous: boolean
   lastJoinedAt: string
@@ -32,9 +33,37 @@ export interface JoinRoomResponse {
 export interface RoomDetails {
   code: string
   name: string
-  status: 'created' | 'active' | 'ended'
+  status: 'created' | 'active' | 'ended' | 'archived'
   ownerName: string
   anonymous: boolean | null
+}
+
+export interface HistoryQuestion {
+  id: number
+  text: string
+  status: 'pending' | 'answered'
+  votes: number
+  author: string | null
+  createdAt: string
+  answeredAt: string | null
+}
+
+export interface SessionSummaryDto {
+  id?: number
+  sessionId?: number
+  startedAt: string
+  endedAt: string | null
+  questionCount?: number
+  questionsCount?: number
+  totalQuestions?: number
+}
+
+export interface SessionHistoryDto {
+  id?: number
+  sessionId?: number
+  startedAt: string
+  endedAt: string | null
+  questions: HistoryQuestion[]
 }
 
 export async function getRoomDetails(code: string, signal?: AbortSignal): Promise<RoomDetails> {
@@ -76,4 +105,35 @@ export async function startRoom(code: string): Promise<Room> {
 
 export async function endRoom(code: string): Promise<void> {
   await api.post(`/sessions/${encodeURIComponent(code)}/end`)
+}
+
+export async function archiveRoom(code: string): Promise<Room> {
+  const { data } = await api.post<Room>(`/sessions/${encodeURIComponent(code)}/archive`)
+  return data
+}
+
+export async function restoreRoom(code: string): Promise<Room> {
+  const { data } = await api.post<Room>(`/sessions/${encodeURIComponent(code)}/restore`)
+  return data
+}
+
+export async function deleteRoomPermanently(code: string): Promise<void> {
+  await api.delete(`/sessions/${encodeURIComponent(code)}`)
+}
+
+export async function getRoomHistory(code: string): Promise<SessionSummaryDto[]> {
+  const { data } = await api.get<SessionSummaryDto[]>(
+    `/sessions/${encodeURIComponent(code)}/history`,
+  )
+  return data
+}
+
+export async function getSessionHistory(
+  code: string,
+  sessionId: number,
+): Promise<SessionHistoryDto> {
+  const { data } = await api.get<SessionHistoryDto>(
+    `/sessions/${encodeURIComponent(code)}/history/${sessionId}`,
+  )
+  return data
 }

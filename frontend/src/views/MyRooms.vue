@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import axios from 'axios'
 import { useAuthStore } from '@/stores/auth'
 import { useStudentRoomNavigation } from '@/composables/useStudentRoomNavigation'
 import {
+  archiveRoom,
   createRoom,
+  deleteRoomPermanently,
   endRoom,
   getJoinedRooms,
   getMyRooms,
+  restoreRoom,
   startRoom,
   type JoinedRoom,
   type Room,
@@ -22,7 +26,8 @@ import JoinRoomModal from '@/components/rooms/JoinRoomModal.vue'
 import EndSessionModal from '@/components/rooms/EndSessionModal.vue'
 import HermesHeader from '@/components/ui/HermesHeader.vue'
 
-type DisplayRoomStatus = 'Live' | 'Ready' | 'Inactive' | 'Ended'
+type DisplayRoomStatus = 'Live' | 'Ready' | 'Archived'
+type PendingRoomAction = 'archive' | 'restore' | 'delete'
 
 type RoomExtended = Omit<Room, 'status'> & {
   status: DisplayRoomStatus | string
@@ -45,6 +50,7 @@ const isLoading = ref(false)
 const roomsLoadError = ref('')
 const errorMessage = ref('')
 const copiedKey = ref<string | null>(null)
+const pendingRoomActions = ref<Record<string, PendingRoomAction | undefined>>({})
 
 const joinedRooms = ref<JoinedRoom[]>([])
 const isLoadingJoinedRooms = ref(false)
@@ -59,7 +65,11 @@ const selectedTab = ref<(typeof roomTabs)[number]['id']>('my-rooms')
 
 watch(
   () => route.query.tab,
-  (tab) => { selectedTab.value = tab === 'joined' ? 'joined-rooms' : 'my-rooms' },
+  (tab) => {
+    if (tab === 'joined') selectedTab.value = 'joined-rooms'
+    else if (tab === 'archives') selectedTab.value = 'archives'
+    else selectedTab.value = 'my-rooms'
+  },
   { immediate: true },
 )
 
@@ -90,30 +100,24 @@ function handleTabKeydown(event: KeyboardEvent) {
   tabs[next]?.focus()
 }
 
-// Room filter
 const roomFilter = ref<'all' | 'Live' | 'Ready'>('all')
 const roomPreviewLimit = 3
 const showAllRooms = ref(false)
 
-// Join room modal
 const isJoinOpen = ref(false)
 const roomToRejoin = ref<JoinedRoom>()
 
-// Create room modal
 const isCreateOpen = ref(false)
 const roomName = ref('')
 const roomSubject = ref('')
 const isCreating = ref(false)
 
-// Start room confirmation modal
 const roomToStart = ref<RoomExtended | null>(null)
 const isStarting = ref(false)
 
-// End room confirmation modal
 const roomToEnd = ref<RoomExtended | null>(null)
 const isEnding = ref(false)
 
-// Archive & delete confirmation modals (kept disabled until backend endpoints exist)
 const roomToArchive = ref<RoomExtended | null>(null)
 const roomToDelete = ref<RoomExtended | null>(null)
 
@@ -125,8 +129,7 @@ function normalizeStatus(rawStatus: unknown): DisplayRoomStatus {
   const value = String(rawStatus ?? '').trim().toLowerCase()
 
   if (value === 'live' || value === 'active') return 'Live'
-  if (value === 'inactive' || value === 'archived') return 'Inactive'
-  if (value === 'ended' || value === 'closed' || value === 'finished') return 'Ready'
+  if (value === 'archived' || value === 'inactive') return 'Archived'
 
   return 'Ready'
 }
@@ -137,6 +140,7 @@ function getRoomDescription(room: RoomExtended): string {
 
 function getRoomDateValue(room: RoomExtended): string {
   const fromApi =
+    room.archivedAt ||
     room.createdAt ||
     room.created_at ||
     room.startedAt ||
@@ -147,12 +151,15 @@ function getRoomDateValue(room: RoomExtended): string {
   if (!fromApi) return ''
 
   const date = new Date(fromApi)
-
   return Number.isNaN(date.getTime()) ? '' : fromApi
 }
 
 function openDashboard(code: string) {
   return router.push({ name: 'teacher-dashboard', params: { code } })
+}
+
+function openHistory(code: string) {
+  return router.push({ name: 'room-history', params: { code } })
 }
 
 function applyApiRooms(list: RoomExtended[]): RoomExtended[] {
@@ -168,6 +175,49 @@ function applyApiRooms(list: RoomExtended[]): RoomExtended[] {
   })
 }
 
+function setPendingAction(code: string, action: PendingRoomAction | undefined) {
+  if (action) {
+    pendingRoomActions.value = { ...pendingRoomActions.value, [code]: action }
+  } else {
+    const next = { ...pendingRoomActions.value }
+    delete next[code]
+    pendingRoomActions.value = next
+  }
+}
+
+function isRoomBusy(code: string, action?: PendingRoomAction): boolean {
+  const current = pendingRoomActions.value[code]
+  return action ? current === action : Boolean(current)
+}
+
+async function handleApiError(err: unknown, fallback: string): Promise<void> {
+  if (axios.isAxiosError(err)) {
+    const status = err.response?.status
+    if (status === 401) {
+      authStore.logout()
+      await router.replace('/login')
+      return
+    }
+    if (status === 403) {
+      errorMessage.value = 'You do not have permission to perform this action.'
+      return
+    }
+    if (status === 404) {
+      errorMessage.value = 'Room not found (it may have been deleted).'
+      await loadRooms(false)
+      await loadJoinedRooms()
+      return
+    }
+    if (status === 409) {
+      errorMessage.value =
+        (err.response?.data as { message?: string } | undefined)?.message ||
+        'Action conflicts with the current room state (e.g., an active session is running).'
+      return
+    }
+  }
+  errorMessage.value = fallback
+}
+
 const firstName = computed(() => {
   const fullName = authStore.user?.name?.trim()
   if (!fullName) return 'User'
@@ -175,10 +225,7 @@ const firstName = computed(() => {
 })
 
 const allActivePool = computed(() =>
-  rooms.value.filter((room) => {
-    const status = normalizeStatus(room.status)
-    return status !== 'Inactive'
-  }),
+  rooms.value.filter((room) => normalizeStatus(room.status) !== 'Archived'),
 )
 
 const activeRooms = computed(() => {
@@ -198,10 +245,7 @@ watch(roomFilter, () => {
 })
 
 const archivedRooms = computed(() => {
-  const base = rooms.value.filter((room) => {
-    const status = normalizeStatus(room.status)
-    return status === 'Inactive'
-  })
+  const base = rooms.value.filter((room) => normalizeStatus(room.status) === 'Archived')
 
   if (dateFilter.value === 'all') return base
 
@@ -277,9 +321,16 @@ async function loadJoinedRooms() {
   joinedRoomsError.value = ''
 
   try {
-    joinedRooms.value = (await getJoinedRooms()).sort(
-      (a, b) => Date.parse(b.lastJoinedAt) - Date.parse(a.lastJoinedAt),
+    const list = await getJoinedRooms()
+    const archivedCodes = new Set(
+      rooms.value
+        .filter((room) => normalizeStatus(room.status) === 'Archived')
+        .map((room) => room.code),
     )
+
+    joinedRooms.value = list
+      .filter((room) => room.status !== 'archived' && !archivedCodes.has(room.code))
+      .sort((a, b) => Date.parse(b.lastJoinedAt) - Date.parse(a.lastJoinedAt))
   } catch {
     joinedRoomsError.value = 'Could not load joined rooms.'
   } finally {
@@ -334,8 +385,8 @@ async function handleCreateRoom() {
 
     rooms.value = [created, ...rooms.value]
     closeCreateModal()
-  } catch {
-    errorMessage.value = 'Could not create room.'
+  } catch (err) {
+    await handleApiError(err, 'Could not create room.')
   } finally {
     isCreating.value = false
   }
@@ -365,9 +416,9 @@ async function confirmStartRoom() {
     ]
     roomToStart.value = null
     await openDashboard(roomCode)
-  } catch {
+  } catch (err) {
     await loadRooms()
-    errorMessage.value = 'Could not start room. Please try again.'
+    await handleApiError(err, 'Could not start room. Please try again.')
   } finally {
     isStarting.value = false
   }
@@ -393,44 +444,101 @@ async function confirmEndRoom() {
     await endRoom(target.code)
     target.status = 'Ready'
     roomToEnd.value = null
-
     await loadRooms(false)
-  } catch {
+    await loadJoinedRooms()
+  } catch (err) {
     await loadRooms()
-    errorMessage.value = 'Could not end room. Please try again.'
+    await handleApiError(err, 'Could not end room. Please try again.')
   } finally {
     isEnding.value = false
   }
 }
 
-function requestArchiveRoom() {
-  // Temporarily disabled until backend endpoints are implemented
+function requestArchiveRoom(room: RoomExtended) {
+  if (normalizeStatus(room.status) === 'Live' || isRoomBusy(room.code)) return
+  errorMessage.value = ''
+  roomToArchive.value = room
 }
 
 function cancelArchiveRoom() {
+  if (roomToArchive.value && isRoomBusy(roomToArchive.value.code, 'archive')) return
   roomToArchive.value = null
 }
 
 async function confirmArchiveRoom() {
-  // Temporarily disabled until backend endpoints are implemented
-  roomToArchive.value = null
+  const target = roomToArchive.value
+  if (!target || isRoomBusy(target.code)) return
+
+  setPendingAction(target.code, 'archive')
+  errorMessage.value = ''
+
+  try {
+    const updated = await archiveRoom(target.code)
+    rooms.value = rooms.value.map((room) =>
+      room.code === target.code
+        ? { ...room, ...updated, status: 'Archived' }
+        : room,
+    )
+    joinedRooms.value = joinedRooms.value.filter((room) => room.code !== target.code)
+    roomToArchive.value = null
+    await loadJoinedRooms()
+  } catch (err) {
+    await handleApiError(err, 'Could not archive room. Please try again.')
+  } finally {
+    setPendingAction(target.code, undefined)
+  }
 }
 
-function handleRestoreRoom() {
-  // Temporarily disabled until backend endpoints are implemented
+async function handleRestoreRoom(room: RoomExtended) {
+  if (isRoomBusy(room.code)) return
+
+  setPendingAction(room.code, 'restore')
+  errorMessage.value = ''
+
+  try {
+    const restored = await restoreRoom(room.code)
+    rooms.value = rooms.value.map((item) =>
+      item.code === room.code
+        ? { ...item, ...restored, archivedAt: null, status: 'Ready' }
+        : item,
+    )
+    await loadJoinedRooms()
+  } catch (err) {
+    await handleApiError(err, 'Could not restore room. Please try again.')
+  } finally {
+    setPendingAction(room.code, undefined)
+  }
 }
 
-function requestDeletePermanent() {
-  // Temporarily disabled until backend endpoints are implemented
+function requestDeletePermanent(room: RoomExtended) {
+  if (normalizeStatus(room.status) !== 'Archived' || isRoomBusy(room.code)) return
+  errorMessage.value = ''
+  roomToDelete.value = room
 }
 
 function cancelDeletePermanent() {
+  if (roomToDelete.value && isRoomBusy(roomToDelete.value.code, 'delete')) return
   roomToDelete.value = null
 }
 
-function confirmDeletePermanent() {
-  // Temporarily disabled until backend endpoints are implemented
-  roomToDelete.value = null
+async function confirmDeletePermanent() {
+  const target = roomToDelete.value
+  if (!target || isRoomBusy(target.code)) return
+
+  setPendingAction(target.code, 'delete')
+  errorMessage.value = ''
+
+  try {
+    await deleteRoomPermanently(target.code)
+    rooms.value = rooms.value.filter((room) => room.code !== target.code)
+    joinedRooms.value = joinedRooms.value.filter((room) => room.code !== target.code)
+    roomToDelete.value = null
+    await loadJoinedRooms()
+  } catch (err) {
+    await handleApiError(err, 'Could not delete room permanently. Please try again.')
+  } finally {
+    setPendingAction(target.code, undefined)
+  }
 }
 
 function handleExportCsv() {
@@ -496,9 +604,9 @@ async function handleLogout() {
   await router.replace('/login')
 }
 
-onMounted(() => {
-  void loadRooms()
-  void loadJoinedRooms()
+onMounted(async () => {
+  await loadRooms()
+  await loadJoinedRooms()
 })
 </script>
 
@@ -710,23 +818,21 @@ onMounted(() => {
                   variant="secondary"
                   size="sm"
                   class="flex-1 whitespace-nowrap"
-                  :disabled="true"
-                  title="Coming soon (requires backend history support)"
-                  @click="router.push(`/rooms/${room.code}/history`)"
+                  @click="openHistory(room.code)"
                 >
                   View history
                 </BaseButton>
 
                 <BaseButton
                   type="button"
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
                   class="flex-1 whitespace-nowrap"
-                  :disabled="true"
-                  title="Coming soon (requires backend archive support)"
-                  @click="requestArchiveRoom()"
+                  :disabled="normalizeStatus(room.status) === 'Live' || isRoomBusy(room.code)"
+                  :title="normalizeStatus(room.status) === 'Live' ? 'End the active session before archiving' : undefined"
+                  @click="requestArchiveRoom(room)"
                 >
-                  Archive
+                  {{ isRoomBusy(room.code, 'archive') ? 'Archiving...' : 'Archive' }}
                 </BaseButton>
               </div>
             </div>
@@ -797,7 +903,6 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- Arquivo -->
       <section
         v-show="selectedTab === 'archives'"
         id="archives-panel"
@@ -809,8 +914,7 @@ onMounted(() => {
           class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 sm:gap-4 mb-4"
         >
           <div>
-            <BaseBadge variant="tag">Coming soon</BaseBadge>
-            <p class="text-sm text-muted mt-0.5">
+            <p class="text-sm text-muted">
               Archived rooms and past session history
             </p>
           </div>
@@ -821,9 +925,7 @@ onMounted(() => {
               name="dateFilter"
               v-model="dateFilter"
               aria-label="Filter by Date"
-              disabled
-              title="Coming soon (requires backend archive support)"
-              class="disabled:cursor-not-allowed disabled:bg-panel-2 disabled:text-muted w-full sm:w-auto min-h-10 rounded-lg border border-rule-strong bg-panel px-3 py-2 text-sm font-medium text-ink focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
+              class="w-full sm:w-auto min-h-10 rounded-lg border border-rule-strong bg-panel px-3 py-2 text-sm font-medium text-ink focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
             >
               <option value="all">Filter by Date</option>
               <option value="today">Last 24 hours</option>
@@ -844,13 +946,12 @@ onMounted(() => {
         </div>
 
         <div class="overflow-hidden rounded-xl border border-rule bg-panel">
-          <!-- Lista em ecrãs pequenos (< md) -->
           <div class="divide-y divide-rule md:hidden">
             <div
               v-if="archivedRooms.length === 0"
               class="px-4 py-8 text-center text-sm text-muted"
             >
-              Archived sessions are not available yet.
+              No archived rooms yet.
             </div>
 
             <div
@@ -886,9 +987,7 @@ onMounted(() => {
                   variant="secondary"
                   size="sm"
                   block
-                  :disabled="true"
-                  title="Coming soon (requires backend history support)"
-                  @click="router.push(`/rooms/${room.code}/history`)"
+                  @click="openHistory(room.code)"
                 >
                   View history
                 </BaseButton>
@@ -897,20 +996,18 @@ onMounted(() => {
                   variant="secondary"
                   size="sm"
                   block
-                  :disabled="true"
-                  title="Coming soon (requires backend restore support)"
-                  @click="handleRestoreRoom()"
+                  :disabled="isRoomBusy(room.code)"
+                  @click="handleRestoreRoom(room)"
                 >
-                  Restore
+                  {{ isRoomBusy(room.code, 'restore') ? 'Restoring...' : 'Restore' }}
                 </BaseButton>
                 <BaseButton
                   type="button"
                   variant="danger"
                   size="sm"
                   block
-                  :disabled="true"
-                  title="Coming soon (requires backend delete support)"
-                  @click="requestDeletePermanent()"
+                  :disabled="isRoomBusy(room.code)"
+                  @click="requestDeletePermanent(room)"
                 >
                   Delete
                 </BaseButton>
@@ -918,7 +1015,6 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- Tabela em ecrãs largos (>= md) -->
           <div class="hidden md:block overflow-x-auto">
             <table class="w-full text-left text-sm">
               <thead
@@ -939,7 +1035,7 @@ onMounted(() => {
                     colspan="5"
                     class="px-5 py-10 text-center text-sm text-muted"
                   >
-                    Archived sessions are not available yet.
+                    No archived rooms yet.
                   </td>
                 </tr>
 
@@ -980,9 +1076,7 @@ onMounted(() => {
                         type="button"
                         variant="secondary"
                         size="sm"
-                        :disabled="true"
-                        title="Coming soon (requires backend history support)"
-                        @click="router.push(`/rooms/${room.code}/history`)"
+                        @click="openHistory(room.code)"
                       >
                         View history
                       </BaseButton>
@@ -991,20 +1085,18 @@ onMounted(() => {
                         type="button"
                         variant="secondary"
                         size="sm"
-                        :disabled="true"
-                        title="Coming soon (requires backend restore support)"
-                        @click="handleRestoreRoom()"
+                        :disabled="isRoomBusy(room.code)"
+                        @click="handleRestoreRoom(room)"
                       >
-                        Restore
+                        {{ isRoomBusy(room.code, 'restore') ? 'Restoring...' : 'Restore' }}
                       </BaseButton>
 
                       <BaseButton
                         type="button"
                         variant="danger"
                         size="sm"
-                        :disabled="true"
-                        title="Coming soon (requires backend delete support)"
-                        @click="requestDeletePermanent()"
+                        :disabled="isRoomBusy(room.code)"
+                        @click="requestDeletePermanent(room)"
                       >
                         Delete permanently
                       </BaseButton>
@@ -1130,12 +1222,14 @@ onMounted(() => {
 
     <BaseModal
       :open="roomToArchive !== null"
+      :close-on-backdrop="!roomToArchive || !isRoomBusy(roomToArchive.code, 'archive')"
+      :close-on-escape="!roomToArchive || !isRoomBusy(roomToArchive.code, 'archive')"
       title="Archive room"
       @close="cancelArchiveRoom"
     >
       <p class="text-sm text-graphite mb-5">
         Are you sure you want to archive
-        <strong class="text-ink">{{ roomToArchive?.name }}</strong>? Its status will be set to Inactive.
+        <strong class="text-ink">{{ roomToArchive?.name }}</strong>? It will be moved to Archives without losing its data.
       </p>
 
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
@@ -1143,6 +1237,7 @@ onMounted(() => {
           type="button"
           variant="secondary"
           class="w-full sm:w-auto"
+          :disabled="Boolean(roomToArchive && isRoomBusy(roomToArchive.code, 'archive'))"
           @click="cancelArchiveRoom"
         >
           Cancel
@@ -1151,22 +1246,24 @@ onMounted(() => {
           type="button"
           variant="primary"
           class="w-full sm:w-auto"
-          :disabled="true"
+          :disabled="Boolean(roomToArchive && isRoomBusy(roomToArchive.code, 'archive'))"
           @click="confirmArchiveRoom"
         >
-          Archive
+          {{ roomToArchive && isRoomBusy(roomToArchive.code, 'archive') ? 'Archiving...' : 'Archive' }}
         </BaseButton>
       </div>
     </BaseModal>
 
     <BaseModal
       :open="roomToDelete !== null"
+      :close-on-backdrop="!roomToDelete || !isRoomBusy(roomToDelete.code, 'delete')"
+      :close-on-escape="!roomToDelete || !isRoomBusy(roomToDelete.code, 'delete')"
       title="Delete permanently"
       @close="cancelDeletePermanent"
     >
       <p class="text-sm text-graphite mb-5">
-        Are you sure you want to permanently delete
-        <strong class="text-ink">{{ roomToDelete?.name }}</strong>? This action cannot be undone.
+        This action cannot be undone. Are you sure you want to permanently delete
+        <strong class="text-ink">{{ roomToDelete?.name }}</strong> and all its history?
       </p>
 
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
@@ -1174,6 +1271,7 @@ onMounted(() => {
           type="button"
           variant="secondary"
           class="w-full sm:w-auto"
+          :disabled="Boolean(roomToDelete && isRoomBusy(roomToDelete.code, 'delete'))"
           @click="cancelDeletePermanent"
         >
           Cancel
@@ -1182,10 +1280,10 @@ onMounted(() => {
           type="button"
           variant="danger"
           class="w-full sm:w-auto"
-          :disabled="true"
+          :disabled="Boolean(roomToDelete && isRoomBusy(roomToDelete.code, 'delete'))"
           @click="confirmDeletePermanent"
         >
-          Delete permanently
+          {{ roomToDelete && isRoomBusy(roomToDelete.code, 'delete') ? 'Deleting...' : 'Delete permanently' }}
         </BaseButton>
       </div>
     </BaseModal>
