@@ -169,6 +169,7 @@ public class VotesController : ControllerBase
         if (removed && question!.Status != QuestionStatus.Removed)
         {
             question.Status = QuestionStatus.Removed;
+            question.NeedsClarification = false;
             await _db.SaveChangesAsync();
         }
 
@@ -201,7 +202,8 @@ public class VotesController : ControllerBase
         votes,
         q.IsAnonymous ? null : q.Author.User.Name,
         q.CreatedAt,
-        q.AnsweredAt);
+        q.AnsweredAt,
+        q.NeedsClarification);
 
     // Carrega a dúvida e valida que o utilizador é participante da sessão ativa a que ela pertence.
     private async Task<(Question? Question, Participant? Participant, IActionResult? Error)> LoadAsync(int id, int userId)

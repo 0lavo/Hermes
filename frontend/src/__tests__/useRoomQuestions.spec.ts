@@ -14,7 +14,7 @@ vi.mock('@/services/questionService', () => ({
 const code = '482913'
 const previousQuestion: QuestionItem = {
   id: 1, text: 'Previous question', status: 'pending', votes: 0,
-  author: null, createdAt: '2026-01-01', answeredAt: null, votedByMe: false,
+  author: null, createdAt: '2026-01-01', answeredAt: null, votedByMe: false, needsClarification: false,
 }
 
 function delayRead() {

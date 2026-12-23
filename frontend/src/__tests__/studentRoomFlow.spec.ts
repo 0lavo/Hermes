@@ -6,7 +6,7 @@ import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import router from '@/router'
 import { createRoom, getJoinedRooms, getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type JoinedRoom, type Room, type RoomDetails } from '@/services/roomService'
-import { answerQuestion, createQuestion, getQuestions, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
+import { answerQuestion, createQuestion, getQuestions, setQuestionClarification, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
 import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
 
 vi.mock('@/stores/auth', () => ({
@@ -27,6 +27,7 @@ vi.mock('@/services/questionService', () => ({
   answerQuestion: vi.fn<typeof answerQuestion>(),
   createQuestion: vi.fn<typeof createQuestion>(),
   getQuestions: vi.fn<typeof getQuestions>(),
+  setQuestionClarification: vi.fn<typeof setQuestionClarification>(),
 }))
 vi.mock('@/services/signalRService', () => ({
   joinRoomGroup: vi.fn<typeof joinRoomGroup>(),
@@ -53,7 +54,7 @@ function details(roomCode: string, anonymous: boolean | null = false): RoomDetai
 function question(id: number, votes: number): QuestionItem {
   return {
     id, votes, text: `Question ${id}`, author: null, status: 'pending',
-    createdAt: '2026-01-01', answeredAt: null, votedByMe: false,
+    createdAt: '2026-01-01', answeredAt: null, votedByMe: false, needsClarification: false,
   }
 }
 
@@ -479,6 +480,29 @@ describe('Student classroom navigation', () => {
     expect(answered.get('button').element.disabled).toBe(true)
   })
 
+  it('updates the student clarification badge on room events without exposing teacher actions', async () => {
+    let needsClarification = false
+    vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+      filter === 'pending' ? [{ ...question(1, 5), needsClarification }] : [],
+    )
+    await openRoom(code)
+    const changed = vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]
+    const card = () => wrapper.getComponent(StudentQuestionCard)
+
+    needsClarification = true
+    changed()
+    await flushPromises()
+    expect(card().text()).toContain('Needs clarification')
+    expect(card().text()).toContain('Anonymous')
+    expect(card().props('votes')).toBe(5)
+    expect(card().findAll('button')).toHaveLength(1)
+
+    needsClarification = false
+    changed()
+    await flushPromises()
+    expect(card().text()).not.toContain('Needs clarification')
+  })
+
   it('selects one labelled panel at a time and supports keyboard navigation between all tabs', async () => {
     await router.push('/MyRooms')
     await flushPromises()
@@ -803,7 +827,7 @@ describe('Student classroom navigation', () => {
     expect(cards[0]?.text()).toContain('Visible author')
     expect(cards[1]?.text()).toContain('Anonymous')
     expect(cards.flatMap((card) => card.findAll('button')).map((item) => item.text()))
-      .toEqual(['Mark as Answered'])
+      .toEqual(['Flag for clarification', 'Mark as Answered'])
     expect(button('Mark as Answered').element.disabled).toBe(false)
 
     vi.mocked(getQuestions).mockClear()
@@ -874,6 +898,43 @@ describe('Student classroom navigation', () => {
     changed()
     await flushPromises()
     expect(wrapper.text()).not.toContain('Question 2')
+  })
+
+  it('lets the teacher flag and clear a pending question and clears the badge on answering after a failed refresh', async () => {
+    const liveRoom = room(1, 'active')
+    vi.mocked(getMyRooms).mockResolvedValue([liveRoom])
+    let needsClarification = false
+    vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+      filter === 'pending' ? [{ ...question(1, 5), needsClarification }] : [],
+    )
+    vi.mocked(setQuestionClarification).mockImplementation(async (id, flag) => {
+      needsClarification = flag
+      return { id, needsClarification }
+    })
+    await router.push(`/dashboard/${liveRoom.code}`)
+    await flushPromises()
+
+    await button('Flag for clarification').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(StudentQuestionCard).text()).toContain('Needs clarification')
+    await button('Clear clarification flag').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(StudentQuestionCard).text()).not.toContain('Needs clarification')
+    expect(vi.mocked(setQuestionClarification).mock.calls).toEqual([[1, true], [1, false]])
+
+    await button('Flag for clarification').trigger('click')
+    await flushPromises()
+    vi.mocked(getQuestions).mockRejectedValue(new Error('Offline'))
+    vi.mocked(answerQuestion).mockResolvedValue({ id: 1, status: 'answered' })
+    await button('Mark as Answered').trigger('click')
+    await flushPromises()
+
+    const answered = wrapper.getComponent(StudentQuestionCard)
+    expect(answered.text()).toContain('Answered')
+    expect(answered.props('needsClarification')).toBe(false)
+    expect(answered.text()).not.toContain('Needs clarification')
+    expect(answered.props('votes')).toBe(5)
+    expect(answered.find('button').exists()).toBe(false)
   })
 
   it('disables the end confirmation while pending and lets the teacher retry after a failure', async () => {

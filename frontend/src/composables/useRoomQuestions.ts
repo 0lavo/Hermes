@@ -9,6 +9,7 @@ import {
   voteQuestion,
   unvoteQuestion,
   answerQuestion,
+  setQuestionClarification,
   type QuestionItem,
 } from '@/services/questionService'
 
@@ -24,6 +25,7 @@ export function useRoomQuestions(code: string) {
 
   const votingIds = ref(new Set<number>())
   const answeringIds = ref(new Set<number>())
+  const clarificationIds = ref(new Set<number>())
 
   const controller = new AbortController()
   let requestVersion = 0
@@ -107,7 +109,7 @@ export function useRoomQuestions(code: string) {
   function questionsChanged() {
     if (disposed) return
     // A write can broadcast its event before returning the REST response.
-    if (!refreshInFlight && (isSubmitting.value || votingIds.value.size || answeringIds.value.size)) {
+    if (!refreshInFlight && (isSubmitting.value || votingIds.value.size || answeringIds.value.size || clarificationIds.value.size)) {
       deferredChange = true
       return
     }
@@ -204,8 +206,38 @@ export function useRoomQuestions(code: string) {
     return answeringIds.value.has(id)
   }
 
+  function isUpdatingClarification(id: number): boolean {
+    return clarificationIds.value.has(id)
+  }
+
+  async function toggleClarification(id: number): Promise<void> {
+    if (disposed || isUpdatingClarification(id) || isAnswering(id)) return
+
+    const question = questions.value.find((item) => item.id === id && item.status === 'pending')
+    if (!question) return
+
+    clarificationIds.value.add(id)
+    actionError.value = ''
+    actionStatus.value = null
+
+    try {
+      const { needsClarification } = await setQuestionClarification(id, !question.needsClarification)
+      if (disposed) return
+
+      questions.value = questions.value.map((item) =>
+        item.id === id && item.status === 'pending' ? { ...item, needsClarification } : item,
+      )
+      await resyncQuestions()
+    } catch (error) {
+      await handleActionFailure(error, 'Could not update the clarification flag. Please try again.')
+    } finally {
+      clarificationIds.value.delete(id)
+      if (deferredChange) questionsChanged()
+    }
+  }
+
   async function markAsAnswered(id: number): Promise<void> {
-    if (disposed || isAnswering(id)) return
+    if (disposed || isAnswering(id) || isUpdatingClarification(id)) return
     if (!questions.value.some((question) => question.id === id && question.status === 'pending')) return
 
     answeringIds.value.add(id)
@@ -218,7 +250,7 @@ export function useRoomQuestions(code: string) {
 
       // The confirmed status stays visible even if the follow-up read fails.
       questions.value = questions.value.map((question) =>
-        question.id === id ? { ...question, status } : question,
+        question.id === id ? { ...question, status, needsClarification: false } : question,
       )
       await resyncQuestions()
     } catch (error) {
@@ -257,5 +289,7 @@ export function useRoomQuestions(code: string) {
     isVoting,
     isAnswering,
     markAsAnswered,
+    isUpdatingClarification,
+    toggleClarification,
   }
 }
