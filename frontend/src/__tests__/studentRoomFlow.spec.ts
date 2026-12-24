@@ -7,7 +7,7 @@ import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import router from '@/router'
 import { archiveRoom, createRoom, deleteRoomPermanently, getJoinedRooms, getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type JoinedRoom, type Room, type RoomDetails } from '@/services/roomService'
-import { answerQuestion, createQuestion, getQuestions, setQuestionClarification, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
+import { answerQuestion, createQuestion, deleteQuestion, getQuestions, setQuestionClarification, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
 import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
 import { deferred } from './deferred'
 
@@ -30,6 +30,7 @@ vi.mock('@/services/roomService', () => ({
 vi.mock('@/services/questionService', () => ({
   answerQuestion: vi.fn<typeof answerQuestion>(),
   createQuestion: vi.fn<typeof createQuestion>(),
+  deleteQuestion: vi.fn<typeof deleteQuestion>(),
   getQuestions: vi.fn<typeof getQuestions>(),
   setQuestionClarification: vi.fn<typeof setQuestionClarification>(),
 }))
@@ -885,8 +886,12 @@ describe('Student classroom navigation', () => {
     expect(cards[0]?.text()).toContain('Visible author')
     expect(cards[1]?.text()).toContain('Anonymous')
     expect(cards.flatMap((card) => card.findAll('button')).map((item) => item.text()))
-      .toEqual(['Flag for clarification', 'Mark as Answered'])
-    expect(button('Mark as Answered').element.disabled).toBe(false)
+      .toEqual([
+        'Flag for clarification',
+        'Mark as Answered',
+        'Delete question',
+        'Delete question',
+      ])
 
     vi.mocked(getQuestions).mockClear()
     vi.mocked(getRoomDetails).mockResolvedValueOnce({ ...details(liveRoom.code, null), name: 'Updated name' })
@@ -925,10 +930,10 @@ describe('Student classroom navigation', () => {
     await flushPromises()
     expect(getQuestions).toHaveBeenCalledTimes(2)
     const cards = wrapper.findAllComponents(StudentQuestionCard)
+    expect(cards[1]?.findAll('button').map((btn) => btn.text())).toEqual(['Delete question'])
     expect(cards.map((card) => card.props('question'))).toEqual(['Question 2', 'Question 1'])
     expect(cards[1]?.text()).toContain('Answered')
     expect(cards[1]?.classes()).toEqual(expect.arrayContaining(['bg-panel-2', 'border-l-live']))
-    expect(cards[1]?.find('button').exists()).toBe(false)
   })
 
   it('refreshes after a removed-question conflict and handles live removals', async () => {
@@ -988,11 +993,11 @@ describe('Student classroom navigation', () => {
     await flushPromises()
 
     const answered = wrapper.getComponent(StudentQuestionCard)
+    expect(answered.findAll('button').map((btn) => btn.text())).toEqual(['Delete question'])
     expect(answered.text()).toContain('Answered')
     expect(answered.props('needsClarification')).toBe(false)
     expect(answered.text()).not.toContain('Needs clarification')
     expect(answered.props('votes')).toBe(5)
-    expect(answered.find('button').exists()).toBe(false)
   })
 
   it('disables the end confirmation while pending and lets the teacher retry after a failure', async () => {

@@ -6,6 +6,7 @@ import RoomHeader from '@/components/rooms/RoomHeader.vue'
 import EndSessionModal from '@/components/rooms/EndSessionModal.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
+import BaseModal from '@/components/ui/BaseModal.vue'
 import HermesHeader from '@/components/ui/HermesHeader.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import ThemeToggle from '@/components/ui/ThemeToggle.vue'
@@ -22,6 +23,7 @@ const endOpen = ref(false)
 const ending = ref(false)
 const endError = ref('')
 const leaving = ref(false)
+const questionToDelete = ref<{ id: number; text: string } | null>(null)
 let disposed = false
 
 const questions = useRoomQuestions(code)
@@ -37,6 +39,8 @@ const {
   markAsAnswered,
   isUpdatingClarification,
   toggleClarification,
+  isDeleting,
+  removeQuestion,
 } = questions
 
 function isCurrentRoom() {
@@ -50,6 +54,7 @@ async function returnToMyRooms() {
 
   leaving.value = true
   endOpen.value = false
+  questionToDelete.value = null
   await leaveGroup()
   if (!disposed && router.currentRoute.value.name === 'teacher-dashboard' &&
     router.currentRoute.value.params.code === code) {
@@ -83,15 +88,13 @@ async function checkRoom() {
     const details = await getRoomDetails(code, detailsController.signal)
     if (!isCurrentRoom()) return false
 
-    // Only the owner receives a null anonymous value from the details endpoint.
     if (details.anonymous !== null) {
       showUnavailableRoom()
       return false
     }
 
     if (details.status !== 'active') {
-      if (details.status === 'ended' && room.value) await returnToMyRooms()
-      else await returnToMyRooms()
+      await returnToMyRooms()
       return false
     }
 
@@ -136,6 +139,23 @@ async function confirmEndSession() {
   } finally {
     ending.value = false
   }
+}
+
+function requestDeleteQuestion(question: { id: number; text: string }) {
+  if (isDeleting(question.id)) return
+  questionToDelete.value = question
+}
+
+function cancelDeleteQuestion() {
+  if (questionToDelete.value && isDeleting(questionToDelete.value.id)) return
+  questionToDelete.value = null
+}
+
+async function confirmDeleteQuestion() {
+  if (!questionToDelete.value || isDeleting(questionToDelete.value.id)) return
+  const targetId = questionToDelete.value.id
+  await removeQuestion(targetId)
+  if (!isDeleting(targetId)) questionToDelete.value = null
 }
 
 onBeforeUnmount(() => {
@@ -240,25 +260,36 @@ onBeforeUnmount(() => {
               :needs-clarification="question.needsClarification"
               status-text="Pending"
             >
-              <template v-if="question.status === 'pending'" #actions>
+              <template #actions>
                 <div class="flex flex-wrap gap-2">
+                  <template v-if="question.status === 'pending'">
+                    <BaseButton
+                      size="sm"
+                      variant="secondary"
+                      :disabled="isUpdatingClarification(question.id) || isAnswering(question.id) || isDeleting(question.id) || ending || Boolean(loadError)"
+                      :aria-busy="isUpdatingClarification(question.id)"
+                      @click="toggleClarification(question.id)"
+                    >
+                      {{ question.needsClarification ? 'Clear clarification flag' : 'Flag for clarification' }}
+                    </BaseButton>
+                    <BaseButton
+                      size="sm"
+                      variant="secondary"
+                      :disabled="isAnswering(question.id) || isUpdatingClarification(question.id) || isDeleting(question.id) || ending || Boolean(loadError)"
+                      :aria-busy="isAnswering(question.id)"
+                      @click="markAsAnswered(question.id)"
+                    >
+                      {{ isAnswering(question.id) ? 'Marking...' : 'Mark as Answered' }}
+                    </BaseButton>
+                  </template>
                   <BaseButton
                     size="sm"
-                    variant="secondary"
-                    :disabled="isUpdatingClarification(question.id) || isAnswering(question.id) || ending || Boolean(loadError)"
-                    :aria-busy="isUpdatingClarification(question.id)"
-                    @click="toggleClarification(question.id)"
+                    variant="danger"
+                    :disabled="isDeleting(question.id) || isAnswering(question.id) || isUpdatingClarification(question.id) || ending || Boolean(loadError)"
+                    :aria-busy="isDeleting(question.id)"
+                    @click="requestDeleteQuestion({ id: question.id, text: question.text })"
                   >
-                    {{ question.needsClarification ? 'Clear clarification flag' : 'Flag for clarification' }}
-                  </BaseButton>
-                  <BaseButton
-                    size="sm"
-                    variant="secondary"
-                    :disabled="isAnswering(question.id) || isUpdatingClarification(question.id) || ending || Boolean(loadError)"
-                    :aria-busy="isAnswering(question.id)"
-                    @click="markAsAnswered(question.id)"
-                  >
-                    {{ isAnswering(question.id) ? 'Marking...' : 'Mark as Answered' }}
+                    {{ isDeleting(question.id) ? 'Removing...' : 'Delete question' }}
                   </BaseButton>
                 </div>
               </template>
@@ -267,6 +298,41 @@ onBeforeUnmount(() => {
         </TransitionGroup>
       </section>
     </main>
+
+    <BaseModal
+      :open="questionToDelete !== null"
+      :close-on-backdrop="!questionToDelete || !isDeleting(questionToDelete.id)"
+      :close-on-escape="!questionToDelete || !isDeleting(questionToDelete.id)"
+      title="Delete question"
+      @close="cancelDeleteQuestion"
+    >
+      <p class="text-sm text-graphite mb-5">
+        Are you sure you want to permanently remove this question and its votes? It will not appear in session history.
+      </p>
+      <p v-if="questionToDelete" class="mb-5 rounded-lg border border-rule bg-panel-2 p-3 text-sm text-ink break-words">
+        {{ questionToDelete.text }}
+      </p>
+      <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
+        <BaseButton
+          type="button"
+          variant="secondary"
+          class="w-full sm:w-auto"
+          :disabled="Boolean(questionToDelete && isDeleting(questionToDelete.id))"
+          @click="cancelDeleteQuestion"
+        >
+          Cancel
+        </BaseButton>
+        <BaseButton
+          type="button"
+          variant="danger"
+          class="w-full sm:w-auto"
+          :disabled="Boolean(questionToDelete && isDeleting(questionToDelete.id))"
+          @click="confirmDeleteQuestion"
+        >
+          {{ questionToDelete && isDeleting(questionToDelete.id) ? 'Removing...' : 'Delete question' }}
+        </BaseButton>
+      </div>
+    </BaseModal>
 
     <EndSessionModal
       :open="endOpen"

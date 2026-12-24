@@ -10,6 +10,7 @@ import {
   unvoteQuestion,
   answerQuestion,
   setQuestionClarification,
+  deleteQuestion,
   type QuestionItem,
 } from '@/services/questionService'
 
@@ -26,6 +27,7 @@ export function useRoomQuestions(code: string) {
   const votingIds = ref(new Set<number>())
   const answeringIds = ref(new Set<number>())
   const clarificationIds = ref(new Set<number>())
+  const deletingIds = ref(new Set<number>())
 
   const controller = new AbortController()
   let requestVersion = 0
@@ -33,7 +35,6 @@ export function useRoomQuestions(code: string) {
   let deferredChange = false
   let disposed = false
 
-  // Mostrar primeiro as pendentes e ordenar cada estado por votos e antiguidade.
   const sortedQuestions = computed(() => [...questions.value].sort(compareQuestions))
 
   const pendingQuestions = computed(() =>
@@ -48,7 +49,6 @@ export function useRoomQuestions(code: string) {
     ),
   )
 
-  // Consultar as dúvidas pendentes e respondidas.
   function refreshQuestions(): Promise<void> {
     if (disposed) return Promise.resolve()
     if (refreshInFlight) return refreshInFlight
@@ -72,7 +72,6 @@ export function useRoomQuestions(code: string) {
         ])
 
         if (disposed) return
-        // A resync requested during this read needs a fresh snapshot.
         if (version !== requestVersion) continue
 
         if (pending.status === 'fulfilled' && answered.status === 'fulfilled') {
@@ -108,8 +107,14 @@ export function useRoomQuestions(code: string) {
 
   function questionsChanged() {
     if (disposed) return
-    // A write can broadcast its event before returning the REST response.
-    if (!refreshInFlight && (isSubmitting.value || votingIds.value.size || answeringIds.value.size || clarificationIds.value.size)) {
+    if (
+      !refreshInFlight &&
+      (isSubmitting.value ||
+        votingIds.value.size ||
+        answeringIds.value.size ||
+        clarificationIds.value.size ||
+        deletingIds.value.size)
+    ) {
       deferredChange = true
       return
     }
@@ -132,7 +137,6 @@ export function useRoomQuestions(code: string) {
     if (deferredChange || status === 404 || status === 409) await resyncQuestions()
   }
 
-  // Submeter uma nova dúvida.
   async function submitQuestion(text: string): Promise<boolean> {
     if (disposed || isSubmitting.value) return false
 
@@ -156,9 +160,7 @@ export function useRoomQuestions(code: string) {
 
     try {
       await createQuestion(code, normalizedText)
-
       await resyncQuestions()
-
       return !disposed
     } catch (error) {
       await handleActionFailure(error, 'Could not submit the question. Please try again.')
@@ -169,7 +171,6 @@ export function useRoomQuestions(code: string) {
     }
   }
 
-  // Dar ou retirar o voto de uma dúvida.
   async function toggleVote(id: number): Promise<void> {
     if (disposed || votingIds.value.has(id)) return
 
@@ -210,8 +211,12 @@ export function useRoomQuestions(code: string) {
     return clarificationIds.value.has(id)
   }
 
+  function isDeleting(id: number): boolean {
+    return deletingIds.value.has(id)
+  }
+
   async function toggleClarification(id: number): Promise<void> {
-    if (disposed || isUpdatingClarification(id) || isAnswering(id)) return
+    if (disposed || isUpdatingClarification(id) || isAnswering(id) || isDeleting(id)) return
 
     const question = questions.value.find((item) => item.id === id && item.status === 'pending')
     if (!question) return
@@ -237,7 +242,7 @@ export function useRoomQuestions(code: string) {
   }
 
   async function markAsAnswered(id: number): Promise<void> {
-    if (disposed || isAnswering(id) || isUpdatingClarification(id)) return
+    if (disposed || isAnswering(id) || isUpdatingClarification(id) || isDeleting(id)) return
     if (!questions.value.some((question) => question.id === id && question.status === 'pending')) return
 
     answeringIds.value.add(id)
@@ -248,7 +253,6 @@ export function useRoomQuestions(code: string) {
       const { status } = await answerQuestion(id)
       if (disposed) return
 
-      // The confirmed status stays visible even if the follow-up read fails.
       questions.value = questions.value.map((question) =>
         question.id === id ? { ...question, status, needsClarification: false } : question,
       )
@@ -265,7 +269,32 @@ export function useRoomQuestions(code: string) {
     }
   }
 
-  // Impedir atualizações tardias após sair da vista.
+  async function removeQuestion(id: number): Promise<void> {
+    if (disposed || isDeleting(id)) return
+
+    deletingIds.value.add(id)
+    actionError.value = ''
+    actionStatus.value = null
+
+    try {
+      await deleteQuestion(id)
+      if (disposed) return
+
+      questions.value = questions.value.filter((question) => question.id !== id)
+      await resyncQuestions()
+    } catch (error) {
+      await handleActionFailure(error, (status) => {
+        if (status === 403) return 'Only the room owner can remove questions.'
+        if (status === 404) return 'Question not found.'
+        if (status === 409) return 'Cannot remove questions after the session has ended.'
+        return 'Could not remove the question. Please try again.'
+      })
+    } finally {
+      deletingIds.value.delete(id)
+      if (deferredChange) questionsChanged()
+    }
+  }
+
   onScopeDispose(() => {
     disposed = true
     controller.abort()
@@ -291,5 +320,7 @@ export function useRoomQuestions(code: string) {
     markAsAnswered,
     isUpdatingClarification,
     toggleClarification,
+    isDeleting,
+    removeQuestion,
   }
 }
