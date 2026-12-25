@@ -55,6 +55,10 @@ export async function answerQuestion(id: number): Promise<AnswerQuestionResponse
   return data
 }
 
+export async function deleteQuestion(id: number): Promise<void> {
+  await api.delete(`/questions/${id}`)
+}
+
 // Consultar dúvidas da sessão
 export async function getQuestions(
   code: string,
