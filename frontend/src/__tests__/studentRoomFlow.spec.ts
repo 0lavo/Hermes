@@ -1000,6 +1000,135 @@ describe('Student classroom navigation', () => {
     expect(answered.props('votes')).toBe(5)
   })
 
+  describe('Teacher question removal', () => {
+    const liveRoom = room(1, 'active')
+    const pending = question(1, 5)
+    const answered: QuestionItem = { ...question(2, 1), status: 'answered' }
+
+    beforeEach(async () => {
+      vi.mocked(getMyRooms).mockResolvedValue([liveRoom])
+      vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+        filter === 'pending' ? [pending] : [answered],
+      )
+      await router.push(`/dashboard/${liveRoom.code}`)
+      await flushPromises()
+      vi.mocked(getQuestions).mockClear()
+    })
+
+    function deleteButton(index = 0) {
+      const card = wrapper.findAllComponents(StudentQuestionCard)[index]!
+      return card.findAll('button').find((item) => item.text() === 'Delete question')!
+    }
+
+    function dialog() {
+      return wrapper.get('[role="dialog"]')
+    }
+
+    function confirmButton(label = 'Delete question') {
+      return dialog().findAll('button').find((item) => item.text() === label)!
+    }
+
+    it('shows the selected question and waits for confirmation', async () => {
+      await deleteButton().trigger('click')
+
+      expect(dialog().get('h2').text()).toBe('Delete question')
+      expect(dialog().text()).toContain(pending.text)
+      expect(dialog().text()).toContain('permanently remove this question and its votes')
+      expect(confirmButton().text()).toBe('Delete question')
+      expect(deleteQuestion).not.toHaveBeenCalled()
+    })
+
+    it('cancels the removal without sending a request', async () => {
+      await deleteButton().trigger('click')
+      await button('Cancel').trigger('click')
+
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(wrapper.getComponent(StudentQuestionCard).props('question')).toBe(pending.text)
+      expect(deleteQuestion).not.toHaveBeenCalled()
+    })
+
+    it('removes the confirmed question, refreshes the lists and closes the dialog', async () => {
+      vi.mocked(deleteQuestion).mockImplementationOnce(async () => {
+        vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+          filter === 'pending' ? [pending] : [],
+        )
+      })
+      await deleteButton(1).trigger('click')
+      await confirmButton().trigger('click')
+      await flushPromises()
+
+      expect(deleteQuestion).toHaveBeenCalledExactlyOnceWith(answered.id)
+      expect(getQuestions).toHaveBeenCalledWith(liveRoom.code, 'pending', expect.any(AbortSignal))
+      expect(getQuestions).toHaveBeenCalledWith(liveRoom.code, 'answered', expect.any(AbortSignal))
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(wrapper.findAllComponents(StudentQuestionCard).map((card) => card.props('question')))
+        .toEqual([pending.text])
+    })
+
+    it.each([
+      {
+        status: 503,
+        message: 'Could not remove the question. Please try again.',
+        listRequests: 0,
+      },
+      {
+        status: 409,
+        message: 'Could not remove the question due to a conflict. If the session is still active, please try again.',
+        listRequests: 2,
+      },
+    ])('shows HTTP $status inside the dialog and lets the teacher retry', async ({ status, message, listRequests }) => {
+      const retry = deferred<void>()
+      vi.mocked(deleteQuestion)
+        .mockRejectedValueOnce({ isAxiosError: true, response: { status } })
+        .mockReturnValueOnce(retry.promise)
+      await deleteButton().trigger('click')
+      await confirmButton().trigger('click')
+      await flushPromises()
+
+      expect(dialog().get('[role="alert"]').text()).toBe(message)
+      expect(wrapper.findAll('[role="alert"]')).toHaveLength(1)
+      expect(dialog().text()).toContain(pending.text)
+      expect(wrapper.getComponent(StudentQuestionCard).props('question')).toBe(pending.text)
+      expect(confirmButton().element.disabled).toBe(false)
+      expect(getQuestions).toHaveBeenCalledTimes(listRequests)
+
+      await confirmButton().trigger('click')
+      expect(dialog().find('[role="alert"]').exists()).toBe(false)
+      expect(vi.mocked(deleteQuestion).mock.calls).toEqual([[pending.id], [pending.id]])
+      vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+        filter === 'answered' ? [answered] : [],
+      )
+      retry.resolve(undefined)
+      await flushPromises()
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(wrapper.getComponent(StudentQuestionCard).props('question')).toBe(answered.text)
+    })
+
+    it('blocks duplicate confirmation and defers live updates while removal is pending', async () => {
+      const request = deferred<void>()
+      vi.mocked(deleteQuestion).mockReturnValueOnce(request.promise)
+      await deleteButton().trigger('click')
+      const confirm = confirmButton()
+      await Promise.all([confirm.trigger('click'), confirm.trigger('click')])
+
+      expect(confirmButton('Removing...').element.disabled).toBe(true)
+      expect(button('Cancel').element.disabled).toBe(true)
+      expect(deleteQuestion).toHaveBeenCalledExactlyOnceWith(pending.id)
+      vi.mocked(onRoomQuestionsChanged).mock.calls[0]![0]()
+      expect(getQuestions).not.toHaveBeenCalled()
+      expect(wrapper.getComponent(StudentQuestionCard).props('question')).toBe(pending.text)
+
+      vi.mocked(getQuestions).mockImplementation(async (_, filter) =>
+        filter === 'answered' ? [answered] : [],
+      )
+      request.resolve(undefined)
+      await flushPromises()
+      expect(getQuestions).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+      expect(wrapper.getComponent(StudentQuestionCard).props('question')).toBe(answered.text)
+    })
+  })
+
   it('disables the end confirmation while pending and lets the teacher retry after a failure', async () => {
     const liveRoom = room(1, 'active')
     let rejectEnd!: (error: Error) => void

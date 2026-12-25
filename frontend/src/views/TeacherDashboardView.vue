@@ -35,6 +35,7 @@ const {
   loadStatus,
   actionStatus,
   actionError,
+  deleteError,
   isAnswering,
   markAsAnswered,
   isUpdatingClarification,
@@ -63,6 +64,7 @@ async function returnToMyRooms() {
 }
 
 function showUnavailableRoom() {
+  questionToDelete.value = null
   room.value = undefined
   roomError.value = 'This classroom is unavailable in My Rooms.'
   void leaveGroup()
@@ -142,7 +144,8 @@ async function confirmEndSession() {
 }
 
 function requestDeleteQuestion(question: { id: number; text: string }) {
-  if (isDeleting(question.id)) return
+  if (questionToDelete.value || isDeleting(question.id)) return
+  deleteError.value = ''
   questionToDelete.value = question
 }
 
@@ -152,10 +155,9 @@ function cancelDeleteQuestion() {
 }
 
 async function confirmDeleteQuestion() {
-  if (!questionToDelete.value || isDeleting(questionToDelete.value.id)) return
+  if (!isCurrentRoom() || !questionToDelete.value || isDeleting(questionToDelete.value.id)) return
   const targetId = questionToDelete.value.id
-  await removeQuestion(targetId)
-  if (!isDeleting(targetId)) questionToDelete.value = null
+  if (await removeQuestion(targetId)) questionToDelete.value = null
 }
 
 onBeforeUnmount(() => {
@@ -311,6 +313,9 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="questionToDelete" class="mb-5 rounded-lg border border-rule bg-panel-2 p-3 text-sm text-ink break-words">
         {{ questionToDelete.text }}
+      </p>
+      <p v-if="deleteError" role="alert" class="mb-4 rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen">
+        {{ deleteError }}
       </p>
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
         <BaseButton

@@ -23,6 +23,7 @@ export function useRoomQuestions(code: string) {
   const loadStatus = ref<number | null>(null)
   const actionError = ref('')
   const actionStatus = ref<number | null>(null)
+  const deleteError = ref('')
 
   const votingIds = ref(new Set<number>())
   const answeringIds = ref(new Set<number>())
@@ -122,13 +123,17 @@ export function useRoomQuestions(code: string) {
     void resyncQuestions()
   }
 
-  async function handleActionFailure(error: unknown, message: string | ((status: number | null) => string)) {
+  async function handleActionFailure(
+    error: unknown,
+    message: string | ((status: number | null) => string),
+    errorTarget = actionError,
+  ) {
     if (disposed) return
     const status = axios.isAxiosError(error) ? error.response?.status ?? null : null
     const rateLimit = getRateLimitInfo(error)
 
     actionStatus.value = status
-    actionError.value = rateLimit?.userMessage
+    errorTarget.value = rateLimit?.userMessage
       ? rateLimit.userMessage
       : typeof message === 'string'
         ? message
@@ -269,26 +274,31 @@ export function useRoomQuestions(code: string) {
     }
   }
 
-  async function removeQuestion(id: number): Promise<void> {
-    if (disposed || isDeleting(id)) return
+  async function removeQuestion(id: number): Promise<boolean> {
+    if (disposed || isDeleting(id)) return false
 
     deletingIds.value.add(id)
     actionError.value = ''
     actionStatus.value = null
+    deleteError.value = ''
 
     try {
       await deleteQuestion(id)
-      if (disposed) return
+      if (disposed) return false
 
       questions.value = questions.value.filter((question) => question.id !== id)
       await resyncQuestions()
+      return !disposed
     } catch (error) {
       await handleActionFailure(error, (status) => {
         if (status === 403) return 'Only the room owner can remove questions.'
         if (status === 404) return 'Question not found.'
-        if (status === 409) return 'Cannot remove questions after the session has ended.'
+        if (status === 409) {
+          return 'Could not remove the question due to a conflict. If the session is still active, please try again.'
+        }
         return 'Could not remove the question. Please try again.'
-      })
+      }, deleteError)
+      return false
     } finally {
       deletingIds.value.delete(id)
       if (deferredChange) questionsChanged()
@@ -310,6 +320,7 @@ export function useRoomQuestions(code: string) {
     loadStatus,
     actionError,
     actionStatus,
+    deleteError,
     refreshQuestions,
     resyncQuestions,
     questionsChanged,
