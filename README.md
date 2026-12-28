@@ -6,7 +6,7 @@ Aplicação web para os alunos sinalizarem dúvidas durante a aula em tempo real
 
 Projeto da UC Laboratório de Programação (22356), ISLA Gaia, 2026/2027.
 
-> Estado: Sprint 2 (codificação e testes) em curso. Este README é atualizado à medida que o projeto avança.
+> Estado: Sprint 3 (documentação, revisão de privacidade e preparação da entrega). Limitações conhecidas em [docs/limitacoes.md](docs/limitacoes.md) e revisão de privacidade em [docs/privacidade.md](docs/privacidade.md).
 
 ## Tecnologias
 
@@ -282,7 +282,7 @@ Fora de Development, a API lê a configuração das variáveis de ambiente. Sem 
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` se a API estiver atrás de um proxy reverso (nginx, Azure, Render…). A API passa a ler o IP real do `X-Forwarded-For` (usado pelo rate limit) e o `https` do `X-Forwarded-Proto`. ⚠ Só se a API não for acessível diretamente, sem passar pelo proxy. Se for, qualquer cliente pode falsificar o IP e fugir ao rate limit |
 
 - **HTTPS:** fora de Development, a API redireciona HTTP para HTTPS e envia o cabeçalho HSTS.
-- **Logs:** em `Information`, com o ASP.NET Core e o EF Core em `Warning` (o SQL não fica nos logs). O código da API não escreve tokens, passwords, códigos OTP, e-mails completos nem segredos nos logs; em falhas de envio regista apenas finalidade, e-mail mascarado e estado/tipo de erro.
+- **Logs:** em `Information`, com o ASP.NET Core e o EF Core em `Warning` (o SQL não fica nos logs). Em produção, os logs da API omitem tokens, passwords, códigos OTP, e-mails completos e segredos. Em Development, incluindo na demo local, `Email:Provider=Console` regista os códigos OTP em claro na consola da API. Em falhas de envio, a API regista apenas a finalidade, o e-mail mascarado e o estado ou tipo de erro.
 - **Runtime:** .NET 10.0.16 ou mais recente (CVE-2026-128145).
 
 ## Testes
@@ -419,14 +419,15 @@ O frontend utiliza Vue 3, TypeScript, Vite, Pinia, Vue Router, Axios e Tailwind 
 
 Já estão implementadas as seguintes funcionalidades:
 
-- Login com email e palavra-passe.
-- Registo de utilizadores.
-- Autenticação com Google Identity Services.
-- Logout.
-- Proteção de rotas privadas.
-- Persistência do JWT no `sessionStorage`.
-- Recuperação e validação da sessão através de `GET /api/auth/me`.
-- Páginas de Login e Registo responsivas.
+- Login com email e palavra-passe e autenticação com Google Identity Services.
+- Registo de utilizadores e confirmação de e-mail por código OTP (`/verify-email`).
+- Recuperação de palavra-passe por código OTP (`/forgot-password`).
+- Logout e proteção de rotas privadas.
+- Persistência do JWT no `sessionStorage` e validação da sessão com `GET /api/auth/me`.
+- My Rooms, salas do aluno, dashboard do professor e histórico de sessões encerradas.
+- Arquivo, restauro, eliminação e exportação CSV de salas arquivadas.
+- Moderação de dúvidas (marcar como respondida e remover).
+- Atualização em tempo real por SignalR com reconexão.
 
 Para iniciar o frontend:
 
@@ -452,10 +453,12 @@ Para consultar a estrutura do frontend, as instruções de configuração e os t
 
 **My Rooms** ordena as salas próprias por `lastActivityAt` e **Joined Rooms** lista as salas onde o utilizador entrou como aluno, ordenadas por `lastJoinedAt`. Ambas as listas apresentam as datas mais recentes primeiro e mantêm a ordenação ao recarregar a página com base nos dados da API.
 
-**Limitações.** A página de sessão encerrada apresenta uma mensagem genérica.
+**Limitações.** A página de sessão encerrada apresenta uma mensagem genérica. A lista completa de limitações atuais está em [docs/limitacoes.md](docs/limitacoes.md).
 
 ## Documentação
 
+- [Privacidade, segurança e conformidade (#65)](docs/privacidade.md): dados tratados, anonimato, retenção, medidas de segurança e lacunas.
+- [Limitações conhecidas](docs/limitacoes.md): limitações funcionais, de segurança, operacionais e de desempenho.
 - [Permissões no servidor (US15)](docs/permissoes.md): como validar se um utilizador pode agir numa sala.
 - [Testes de carga e desempenho (T25)](docs/desempenho-t25.md): ambiente, metodologia e resultados dos testes de carga.
 - [Contrato da API (OpenAPI)](docs/openapi.json): especificação gerada pela API (`/openapi/v1.json`).
