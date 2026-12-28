@@ -95,7 +95,7 @@ O frontend não usa `v-html` nem `innerHTML` em código de produção. No logout
 
 ## Conformidade
 
-O repositório segue as regras de segredos do `AGENTS.md`: nenhum segredo versionado, `appsettings.json` sem chave JWT, `.env` fora do Git e user secrets para desenvolvimento. As passwords antigas que tenham estado no histórico do Git devem ser consideradas expostas e rodadas: `Jwt:Key`, `Otp:HmacKey` e, se aplicável, a password do SQL Server. O procedimento de rotação está no `README.md`.
+O repositório segue boas práticas de gestão de segredos: nenhum segredo versionado, `appsettings.json` sem chave JWT, `.env` fora do Git e user secrets para desenvolvimento. As passwords antigas que tenham estado no histórico do Git devem ser consideradas expostas e rodadas: `Jwt:Key`, `Otp:HmacKey` e, se aplicável, a password do SQL Server. O procedimento de rotação está no `README.md`.
 
 Se a aplicação for usada com alunos reais, é necessário definir a base legal do tratamento, informar os alunos sobre os dados recolhidos, o anonimato limitado e os prazos de retenção, e cobrir os prestadores envolvidos (Google, Resend, alojamento). A demo com dados fictícios não requer esse conjunto, mas não deve receber dados pessoais reais.
 
