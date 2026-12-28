@@ -30,10 +30,10 @@ A migração `AnonimatoPorDuvida` foi aplicada num ambiente que continha **exclu
 ### 3.2 Arquivo, restauro, eliminação e histórico de salas (T48, #77)
 
 - **Entidade:** `Room.ArchivedAt` (`datetime2 NULL`, migração `ArquivoDeSalas`). O estado `archived` prevalece sobre `created`/`active`/`ended`.
-- **Endpoints (só backend):** `POST /api/sessions/{code}/archive`, `POST /api/sessions/{code}/restore`, `DELETE /api/sessions/{code}`, `GET /api/sessions/{code}/history` e `GET /api/sessions/{code}/history/{sessionId}`. Também foi acrescentado `GET /api/sessions/joined` (T14) para as salas onde o aluno entrou.
+- **Endpoints:** `POST /api/sessions/{code}/archive`, `POST /api/sessions/{code}/restore`, `DELETE /api/sessions/{code}`, `GET /api/sessions/{code}/history` e `GET /api/sessions/{code}/history/{sessionId}`. Também foi acrescentado `GET /api/sessions/joined` (T14) para as salas onde o aluno entrou.
 - **Regras:** arquivar exige o dono e nenhuma sessão ativa; com a sala arquivada, `start` e `join` devolvem 409. Restaurar não cria sessão. Só se elimina uma sala arquivada; a eliminação remove votos, dúvidas, participantes, sessões e sala de forma atómica. O histórico lista apenas sessões encerradas e usa `QuestionDto` (autor `null` nas dúvidas anónimas).
 - **Concorrência:** `start`, `archive`, `restore` e `DELETE` correm em transação `Serializable`; conflitos devolvem 409.
-- **Frontend:** tem `getJoinedRooms` e o tipo de estado `archived`, mas **não tem ecrãs** para arquivar, restaurar, eliminar nem consultar o histórico. Estes fluxos estão implementados apenas no backend.
+- **Frontend (T49):** a aba **Archives** em `MyRooms.vue` permite arquivar, restaurar, eliminar e exportar em CSV as salas arquivadas. A rota `/rooms/:code/history` (`RoomHistoryView.vue`) mostra o histórico das sessões encerradas. O tipo de estado inclui `archived` e o serviço `roomService.ts` tem `getJoinedRooms`, `archiveRoom`, `restoreRoom`, `deleteRoomPermanently` e `getRoomHistory`.
 
 ### 3.3 Confirmação de e-mail, recuperação de palavra-passe e códigos OTP (T50, #80)
 
@@ -46,11 +46,13 @@ A migração `AnonimatoPorDuvida` foi aplicada num ambiente que continha **exclu
 - **Revogação de JWT:** o reset consome o código, atualiza `PasswordHash` e avança `TokensValidAfterUtc` na mesma transação. O JWT passa a incluir o claim `password_version`; REST (`OnTokenValidated`), handshake do hub (`RevokedTokenHubFilter`) e cada invocação do hub exigem a versão atual. Após o commit, o `RevokedTokenNotifier` fecha as ligações SignalR da instância que processou o reset.
 - **Limites:** políticas por IP para auth/OTP e o `OtpAbuseLimiter` (5 emissões/900 s por e-mail, 120 por IP, 60 s entre reenvios; 10 verificações falhadas/900 s por e-mail, 180 por IP).
 - **Envio:** `IEmailSender` tem `ResendEmailSender` (produção exige `Email:Provider=Resend`, `Email:Resend:ApiKey` e `Email:From` válidos) e `ConsoleEmailSender` (só em Development com `Email:Provider=Console`). Falhas de envio não alteram a resposta HTTP e são registadas apenas com finalidade, e-mail mascarado e tipo/estado de erro.
-- **Frontend:** não tem ecrãs de confirmação de e-mail, recuperação de palavra-passe nem introdução de códigos OTP. Estes fluxos estão implementados apenas no backend.
+- **Frontend (T50):** as rotas `/verify-email` e `/forgot-password` e o componente `AccountOtpForm.vue` cobrem o pedido e a confirmação do código OTP de confirmação de e-mail e de recuperação de palavra-passe. O formulário também aparece quando um login local devolve `403` por e-mail por confirmar.
 
 ### 3.4 Outras alterações relevantes
 
 - **Rate limiting por utilizador:** `join` (10/min), criar dúvida (5/min) e votar + retirar voto (60/min) são contados pelo `sub` do JWT; auth/OTP por IP. Valores em `appsettings.json` (`RateLimiting`).
+- **Moderação de dúvidas (T17):** o dashboard permite marcar dúvidas como respondidas e removê-las (`DELETE /api/questions/{id}`, US18). A remoção marca a dúvida como `Removed`, apaga os votos e retira-a das listas e do histórico; a linha mantém o texto e o autor. Os fluxos de arquivo, histórico, OTP e moderação têm agora ecrãs e testes no frontend.
+- **Revisão de privacidade e limitações (#65):** documento [privacidade.md](privacidade.md) e lista [limitacoes.md](limitacoes.md).
 - **Concorrência em dúvidas e votos:** transações `Serializable`, retries de deadlock (até 3) e tratamento de violações de unicidade; conflitos persistentes devolvem `409`.
 - **Testes SQL Server:** testes `Category=SqlServer` usam uma base descartável criada pelas migrações, incluindo os fluxos OTP, migração de dados e corridas.
 
@@ -65,6 +67,6 @@ A migração `AnonimatoPorDuvida` foi aplicada num ambiente que continha **exclu
 > - **Voto único:** `Vote` usa chave primária composta `(QuestionId, ParticipantId)` (migração `AjustesEsquema`), garantindo um voto por participante e dúvida.
 > - **REST vs SignalR:** todas as escritas vão por REST; o SignalR é apenas servidor → cliente (`QuestionChanged`, `QuestionRemoved`, `SessionEnded`), emitido depois do commit.
 > - **Grupos SignalR por sessão:** o grupo é `session:{sessionId}` (T05). Depois de encerrar e reabrir, as ligações da sessão antiga não recebem eventos da nova.
-> - **Arquivo e histórico (T48):** acrescentados `Room.ArchivedAt` e os endpoints de arquivar, restaurar, eliminar e histórico (`archive`, `restore`, `DELETE`, `history`). A eliminação só é permitida em salas arquivadas e remove todos os dados associados. Estes fluxos estão implementados apenas no backend; o frontend ainda não tem ecrãs.
-> - **OTP, e-mail e revogação de JWT (T50):** acrescentados a entidade `OneTimeCode` e os campos `User.EmailConfirmedAt` e `User.TokensValidAfterUtc` (migração `OtpRecuperacaoEmail`), os endpoints de confirmação de e-mail e recuperação de palavra-passe, envio por Resend (consola só em desenvolvimento), limites de OTP e revogação de JWT através do claim `password_version`. Estes fluxos estão implementados apenas no backend; o frontend ainda não tem ecrãs.
+> - **Arquivo e histórico (T48/T49):** acrescentados `Room.ArchivedAt` e os endpoints de arquivar, restaurar, eliminar e histórico (`archive`, `restore`, `DELETE`, `history`). A eliminação só é permitida em salas arquivadas e remove todos os dados associados. O frontend tem a aba Archives, as ações de arquivo e o ecrã de histórico.
+> - **OTP, e-mail e revogação de JWT (T50):** acrescentados a entidade `OneTimeCode` e os campos `User.EmailConfirmedAt` e `User.TokensValidAfterUtc` (migração `OtpRecuperacaoEmail`), os endpoints de confirmação de e-mail e recuperação de palavra-passe, envio por Resend (consola só em desenvolvimento), limites de OTP e revogação de JWT através do claim `password_version`. O frontend tem os ecrãs de confirmação de e-mail e de recuperação de palavra-passe.
 > - **Atualização dos diagramas:** diagramas de classes, sequência e arquitetura atualizados para a implementação final em `docs/diagramas/`.

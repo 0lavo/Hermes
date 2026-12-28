@@ -12,6 +12,8 @@ As páginas de Login e Registo e o modal de entrada numa sala são responsivos e
 
 A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligação autenticada, gestão de grupos, receção de eventos e reconexão automática. A vista do aluno reutiliza este serviço para acompanhar o encerramento da sessão e atualizar as dúvidas depois de uma reconexão.
 
+A confirmação de e-mail e a recuperação de palavra-passe têm ecrãs próprios (`/verify-email`, `/forgot-password`). O arquivo, restauro, eliminação e exportação CSV de salas arquivadas estão na aba **Archives** de **My Rooms**, e o histórico fica em `/rooms/:code/history`. O dashboard do professor permite marcar dúvidas como respondidas e removê-las. As limitações atuais estão em [docs/limitacoes.md](../docs/limitacoes.md).
+
 ## Tecnologias
 
 - Vue 3 + Vite + TypeScript — desenvolvimento do frontend.
@@ -32,10 +34,14 @@ A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligaç�
 | `src/App.vue` | Componente principal da aplicação |
 | `src/router/index.ts` | Configuração e proteção de rotas |
 | `src/views/HomeHermes.vue` | Página inicial pública |
-| `src/views/HomeView.vue` | Página provisória, saudação, entrada numa sala e Logout |
+| `src/views/HomeView.vue` | Página de entrada numa sala e Logout |
 | `src/views/MyRooms.vue` | Listagem e gestão de salas, acesso ao modal de entrada e Logout |
 | `src/views/StudentRoomView.vue` | Vista do aluno com identidade, tema, lista única e formulário de dúvidas |
 | `src/views/SessionEndedView.vue` | Encerramento da sessão e entrada noutra sala |
+| `src/views/TeacherDashboardView.vue` | Dashboard do professor, marcação de respostas e remoção de dúvidas |
+| `src/views/RoomHistoryView.vue` | Histórico das sessões encerradas de uma sala |
+| `src/views/VerifyEmailView.vue` | Confirmação de e-mail por código OTP |
+| `src/views/ForgotPasswordView.vue` | Pedido de código e reposição da palavra-passe |
 | `src/composables/useRoomQuestions.ts` | Carregamento, ordenação, validação e atualização das dúvidas |
 | `src/services/questionService.ts` | Cliente REST de dúvidas e votos, a validar com o backend |
 | `src/views/LoginView.vue` | Página de Login |
@@ -43,6 +49,7 @@ A **Tarefa 12 — SignalR** disponibiliza um serviço reutilizável para ligaç�
 | `src/views/DesignSystemTest.vue` | Página de testes dos componentes visuais |
 | `src/components/ui/` | Componentes reutilizáveis da interface |
 | `src/components/auth/GoogleLoginButton.vue` | Botão Google reutilizável |
+| `src/components/auth/AccountOtpForm.vue` | Formulário de pedido e confirmação de código OTP |
 | `src/components/rooms/JoinRoomModal.vue` | Modal de entrada numa sala e escolha de anonimato (US09) |
 | `src/stores/auth.ts` | Estado, recuperação e limpeza da sessão |
 | `src/services/api.ts` | Cliente Axios com envio automático do JWT |
@@ -136,9 +143,11 @@ Para a autenticação Google funcionar:
 | `/forgot-password` | Pedido de código e redefinição da palavra-passe | Público |
 | `/verify-email` | Pedido de código e confirmação do e-mail | Público |
 | `/` | Página inicial pública do Hermes | Público |
-| `/MyRooms` | Listagem e gestão de salas e modal da US09 | Autenticado |
+| `/MyRooms` | Listagem e gestão de salas, aba Archives e modal da US09 | Autenticado |
+| `/dashboard/:code` | Dashboard do professor | Autenticado (dono da sala) |
 | `/app` | Página de entrada numa sala | Autenticado |
 | `/rooms/:code` | Vista do aluno para um código de seis dígitos | Autenticado |
+| `/rooms/:code/history` | Histórico de sessões encerradas | Autenticado (dono da sala) |
 | `/session-ended` | Sessão encerrada e entrada noutra sala | Autenticado |
 | `/test` | Página de testes do Design System | Público, durante o desenvolvimento |
 
@@ -382,11 +391,11 @@ Se o Vite tiver recarregado o serviço por HMR, reiniciar o frontend e atualizar
 
 A autenticação utiliza JWT e proteção de rotas no frontend. A proteção do Vue Router melhora a navegação, mas não substitui as verificações de autenticação e autorização realizadas pelo backend.
 
-No caso da US09, o servidor confirma a existência da sala, a existência de uma sessão ativa, a identidade do participante e a escolha de anonimato guardada. O código de 6 dígitos não deve ser considerado um segredo forte; recomenda-se avaliar **limitação de tentativas (rate limiting)** no endpoint de entrada em salas.
+No caso da US09, o servidor confirma a existência da sala, a existência de uma sessão ativa, a identidade do participante e a escolha de anonimato guardada. O código de 6 dígitos não deve ser considerado um segredo forte; o backend já aplica limite de 10 pedidos de `join` por minuto por utilizador.
 
-O `sessionStorage` é utilizado nesta fase do desenvolvimento. Como pode ser acedido por JavaScript, não elimina o risco de exposição do token em caso de XSS.
+O `sessionStorage` é utilizado nesta fase do desenvolvimento. Como pode ser acedido por JavaScript, não elimina o risco de exposição do token em caso de XSS. O logout limpa a sessão no cliente mas não revoga o JWT no servidor.
 
-Antes de disponibilizar a aplicação em produção, deverão ser revistas a estratégia de armazenamento dos tokens, a renovação de sessões e as restantes medidas de segurança.
+A revisão de privacidade e segurança está em [docs/privacidade.md](../docs/privacidade.md). Antes de disponibilizar a aplicação em produção, deverão ser revistas a estratégia de armazenamento dos tokens, a revogação no logout, a CSP e os restantes cabeçalhos de segurança.
 
 ## Testes realizados
 
@@ -429,16 +438,15 @@ npm run build
 
 ## Funcionalidades ainda por melhorar
 
-- Substituir a página inicial provisória pelo dashboard definitivo.
-- Completar a gestão de salas com as operações de arquivo, restauro e eliminação definitiva, quando os endpoints estiverem disponíveis.
-- Integrar o Logout no menu do dashboard definitivo.
 - Rever a inicialização repetida do Google Identity Services e a configuração das origens autorizadas.
 - Alargar os testes aos formulários de Login/Registo e aos Navigation Guards.
-- Melhorar a apresentação de erros quando o backend está indisponível.
 - Rever o armazenamento e a renovação dos tokens antes de produção.
-- Avaliar limitação de tentativas de entrada em salas no backend.
+- Atualizar `axios` quando o code freeze terminar (aviso `GHSA-26pv-57r2-4g6r`).
 - Remover ou restringir a rota `/test` quando deixar de ser necessária.
 - Fazer pequenos ajustes de responsividade em larguras extremamente reduzidas.
+- Avaliar a eliminação de conta e a exportação de dados pessoais, que ainda não existem.
+
+A lista completa está em [docs/limitacoes.md](../docs/limitacoes.md).
 
 ## Notas para a equipa
 

@@ -6,7 +6,7 @@ Aplicação web para os alunos sinalizarem dúvidas durante a aula em tempo real
 
 Projeto da UC Laboratório de Programação (22356), ISLA Gaia, 2026/2027.
 
-> Estado: Sprint 2 (codificação e testes) em curso. Este README é atualizado à medida que o projeto avança.
+> Estado: Sprint 3 (documentação, revisão de privacidade e preparação da entrega). Limitações conhecidas em [docs/limitacoes.md](docs/limitacoes.md) e revisão de privacidade em [docs/privacidade.md](docs/privacidade.md).
 
 ## Tecnologias
 
@@ -419,14 +419,15 @@ O frontend utiliza Vue 3, TypeScript, Vite, Pinia, Vue Router, Axios e Tailwind 
 
 Já estão implementadas as seguintes funcionalidades:
 
-- Login com email e palavra-passe.
-- Registo de utilizadores.
-- Autenticação com Google Identity Services.
-- Logout.
-- Proteção de rotas privadas.
-- Persistência do JWT no `sessionStorage`.
-- Recuperação e validação da sessão através de `GET /api/auth/me`.
-- Páginas de Login e Registo responsivas.
+- Login com email e palavra-passe e autenticação com Google Identity Services.
+- Registo de utilizadores e confirmação de e-mail por código OTP (`/verify-email`).
+- Recuperação de palavra-passe por código OTP (`/forgot-password`).
+- Logout e proteção de rotas privadas.
+- Persistência do JWT no `sessionStorage` e validação da sessão com `GET /api/auth/me`.
+- My Rooms, salas do aluno, dashboard do professor e histórico de sessões encerradas.
+- Arquivo, restauro, eliminação e exportação CSV de salas arquivadas.
+- Moderação de dúvidas (marcar como respondida e remover).
+- Atualização em tempo real por SignalR com reconexão.
 
 Para iniciar o frontend:
 
@@ -452,10 +453,12 @@ Para consultar a estrutura do frontend, as instruções de configuração e os t
 
 **My Rooms** ordena as salas próprias por `lastActivityAt` e **Joined Rooms** lista as salas onde o utilizador entrou como aluno, ordenadas por `lastJoinedAt`. Ambas as listas apresentam as datas mais recentes primeiro e mantêm a ordenação ao recarregar a página com base nos dados da API.
 
-**Limitações.** A página de sessão encerrada apresenta uma mensagem genérica.
+**Limitações.** A página de sessão encerrada apresenta uma mensagem genérica. A lista completa de limitações atuais está em [docs/limitacoes.md](docs/limitacoes.md).
 
 ## Documentação
 
+- [Privacidade, segurança e conformidade (#65)](docs/privacidade.md): dados tratados, anonimato, retenção, medidas de segurança e lacunas.
+- [Limitações conhecidas](docs/limitacoes.md): limitações funcionais, de segurança, operacionais e de desempenho.
 - [Permissões no servidor (US15)](docs/permissoes.md): como validar se um utilizador pode agir numa sala.
 - [Testes de carga e desempenho (T25)](docs/desempenho-t25.md): ambiente, metodologia e resultados dos testes de carga.
 - [Contrato da API (OpenAPI)](docs/openapi.json): especificação gerada pela API (`/openapi/v1.json`).
