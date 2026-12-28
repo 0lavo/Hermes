@@ -48,7 +48,7 @@ Uma dúvida removida pelo professor (US18) sai das listas e do histórico, mas a
 
 Não existe endpoint nem ecrã para eliminar a conta, para pedir a exportação dos dados pessoais ou para alterar nome e e-mail. A reposição da palavra-passe é o único fluxo de alteração de credenciais e exige um código OTP por e-mail.
 
-Os códigos OTP ficam em `OneTimeCodes` depois de expirarem ou de serem consumidos. Não há tarefa de limpeza. O código em claro nunca é gravado; fica o HMAC-SHA256.
+Os códigos OTP ficam em `OneTimeCodes` depois de expirarem ou de serem consumidos. Não há tarefa de limpeza. Na base de dados, cada código é guardado apenas sob a forma de HMAC-SHA256.
 
 A cópia de segurança do procedimento de rollback da demo (`hermes-pre-update.bak`) fica no PC que corre a stack e contém a base de dados completa. A proteção e a eliminação desse ficheiro são responsabilidade de quem administra a demo.
 
@@ -64,7 +64,7 @@ Há limites de pedidos por IP nos endpoints de autenticação e OTP, limites por
 
 O acesso às salas passa sempre por `IRoomAccessService` e os grupos SignalR são criados por sessão (`session:{sessionId}`). O hub valida que o utilizador é o dono ou um participante da sessão ativa. O CORS só aceita as origens de `Cors:AllowedOrigins`. Fora de Development, a API redireciona HTTP para HTTPS e envia HSTS.
 
-Os registos não escrevem tokens, palavras-passe, códigos OTP completos, e-mails completos nem segredos. Em falhas de envio fica apenas a finalidade, o e-mail mascarado e o tipo de erro.
+Em produção, os registos omitem tokens, palavras-passe, códigos OTP, e-mails completos e segredos. Em Development com `Email:Provider=Console`, incluindo na demo local, o `ConsoleEmailSender` regista os códigos OTP em claro na consola da API. Em falhas de envio fica apenas a finalidade, o e-mail mascarado e o tipo de erro.
 
 Os segredos ficam fora do repositório. `.env` e `frontend/.env` são ignorados pelo Git. O `appsettings.json` tem `Jwt:Key` vazio. O commit `169cb4d` retirou os segredos que tinham estado em `appsettings.Development.json`.
 
@@ -88,10 +88,10 @@ O frontend não usa `v-html` nem `innerHTML` em código de produção. No logout
 | S7 | OTP em claro nos logs com `Email:Provider=Console` | Em Development/demo, quem lê os logs obtém os códigos | Manter a consola apenas em demonstração local e não partilhar logs |
 | S8 | Sem registo de auditoria das ações de moderação | Não fica registado quem removeu ou respondeu, nem quando | Criar registo de auditoria se for necessário para a escola |
 | D1 | `axios` 1.21.1 com aviso moderado `GHSA-26pv-57r2-4g6r` | Dependência de produção com aviso conhecido | Atualizar `axios` quando o code freeze terminar |
-| D2 | Alertas do GitHub desativados e CI sem auditoria de vulnerabilidades | Novas vulnerabilidades podem passar sem aviso | Ativar Dependabot, secret scanning e code scanning; juntar `npm audit --omit=dev` e `dotnet list package --vulnerable` ao CI |
+| D2 | CI sem auditoria de vulnerabilidades | Novas vulnerabilidades podem passar sem aviso no CI | Juntar `npm audit --omit=dev` e `dotnet list package --vulnerable` ao CI |
 | D3 | Actions e imagens do CI sem SHA/digest fixo | Cadeia de fornecimento exposta a alterações de tags | Fixar actions por SHA e imagens por digest |
 | O1 | Demo corre em `Development` e por HTTP | Passwords e tokens circulam em claro na rede; erros podem mostrar detalhes | Manter a demo só em LAN privada com dados de teste; para uso real, usar HTTPS e `Production` |
-| O2 | Verificações do GitHub indisponíveis na revisão | Secret scanning devolveu 404, Dependabot 403, code scanning 404 | Confirmar o estado dos alertas com acesso de administrador do repositório |
+| O2 | Estado dos alertas do GitHub por confirmar | As consultas devolveram 404 para secret scanning e code scanning e 403 para Dependabot. Estas respostas não permitiram confirmar o estado dos alertas | Confirmar o estado dos alertas com acesso de administrador do repositório |
 
 ## Conformidade
 

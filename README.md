@@ -282,7 +282,7 @@ Fora de Development, a API lê a configuração das variáveis de ambiente. Sem 
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | `true` se a API estiver atrás de um proxy reverso (nginx, Azure, Render…). A API passa a ler o IP real do `X-Forwarded-For` (usado pelo rate limit) e o `https` do `X-Forwarded-Proto`. ⚠ Só se a API não for acessível diretamente, sem passar pelo proxy. Se for, qualquer cliente pode falsificar o IP e fugir ao rate limit |
 
 - **HTTPS:** fora de Development, a API redireciona HTTP para HTTPS e envia o cabeçalho HSTS.
-- **Logs:** em `Information`, com o ASP.NET Core e o EF Core em `Warning` (o SQL não fica nos logs). O código da API não escreve tokens, passwords, códigos OTP, e-mails completos nem segredos nos logs; em falhas de envio regista apenas finalidade, e-mail mascarado e estado/tipo de erro.
+- **Logs:** em `Information`, com o ASP.NET Core e o EF Core em `Warning` (o SQL não fica nos logs). Em produção, os logs da API omitem tokens, passwords, códigos OTP, e-mails completos e segredos. Em Development, incluindo na demo local, `Email:Provider=Console` regista os códigos OTP em claro na consola da API. Em falhas de envio, a API regista apenas a finalidade, o e-mail mascarado e o estado ou tipo de erro.
 - **Runtime:** .NET 10.0.16 ou mais recente (CVE-2026-128145).
 
 ## Testes

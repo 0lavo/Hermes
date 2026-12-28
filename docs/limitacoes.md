@@ -6,11 +6,12 @@ Lista única das limitações funcionais, de segurança, operacionais e de desem
 
 - Registo local e login com Google. O Google exige o endereço `http://localhost:5173` nas origens autorizadas e, em modo de teste, só entram as contas autorizadas. Se já existir conta local com o mesmo e-mail, o login Google devolve 409 e não associa as contas.
 - O registo local não devolve token. A conta só entra depois de confirmar o e-mail com um código OTP de 6 dígitos. Um login com a palavra-passe correta numa conta por confirmar devolve 403.
-- A confirmação de e-mail e a reposição da palavra-passe dependem do envio de e-mail. Em Development com `Email:Provider=Console` o código sai nos logs da API. A resposta 202 confirma a aceitação do pedido e não a entrega. Um reinício da API descarta pedidos ainda em fila.
-- Na demo não há envio real de e-mail. Registar um participante de cada vez para não trocar códigos.
+- A confirmação de e-mail e a reposição da palavra-passe dependem do envio de e-mail. Em Development com `Email:Provider=Console`, o código OTP é registado em claro na consola da API. A resposta 202 confirma a aceitação do pedido e não a entrega. Um reinício da API descarta pedidos ainda em fila.
+- A demo usa o remetente de consola. Os códigos OTP podem ser consultados com `docker compose -f docker-compose.demo.yml logs -f api`. Registar um participante de cada vez para não trocar códigos.
 - Não há ecrã para alterar nome ou e-mail, nem para eliminar a conta ou exportar dados pessoais. A palavra-passe só se altera pelo fluxo de recuperação.
 - O anonimato esconde o nome de colegas e professor na API e na interface. A base de dados mantém a ligação entre dúvida, voto e conta. Ver [privacidade.md](privacidade.md).
 - O código da sala tem 6 dígitos. O limite de `join` é 10 pedidos por minuto por utilizador, mas o código não deve ser tratado como segredo forte.
+- O formulário de criação de salas tem o campo opcional **Subject / Description**. O frontend mostra o valor temporariamente após a criação. O backend ainda não o guarda nem o devolve, pelo que a descrição desaparece ao recarregar a lista a partir da API.
 - Reabrir uma sala cria uma sessão nova. Participantes e dúvidas da sessão anterior não passam para a nova e o aluno tem de fazer `join` outra vez.
 - O histórico mostra só sessões encerradas e só ao dono. A sessão ativa aparece no dashboard.
 - Arquivar exige que a sala não tenha sessão ativa. Eliminar exige que a sala esteja arquivada. A eliminação apaga a sala e os dados associados; as contas não são tocadas.
@@ -34,7 +35,7 @@ Lista única das limitações funcionais, de segurança, operacionais e de desem
 - Há 1 aviso moderado em dependência de produção do frontend (`axios` 1.21.1, `GHSA-26pv-57r2-4g6r`). O backend não tem avisos NuGet na revisão. Os avisos em dependências de teste do frontend estão descritos em [auditoria-seguranca-t22.md](auditoria-seguranca-t22.md).
 - Não há eliminação de conta nem exportação de dados pessoais, nem política de retenção automática. Os códigos OTP expirados ou consumidos ficam na tabela `OneTimeCodes`.
 - A demo corre em `Development` e por HTTP. As passwords e os tokens circulam em claro na rede e os erros internos podem mostrar detalhes técnicos. Só deve ser usada em LAN privada com contas e dados de teste.
-- Os alertas do GitHub não estão ativos (secret scanning indisponível, Dependabot desativado, code scanning por configurar) e o CI não corre auditoria de vulnerabilidades. As actions e imagens do CI não estão fixadas por SHA nem digest.
+- O estado dos alertas de secret scanning, Dependabot e code scanning do GitHub ficou por confirmar na revisão. O CI não corre auditoria de vulnerabilidades. As actions e imagens do CI não estão fixadas por SHA nem digest.
 
 ## Operação
 
@@ -49,7 +50,7 @@ Lista única das limitações funcionais, de segurança, operacionais e de desem
 
 ## Desempenho
 
-- RNF01 (atualização em tempo real até 2 s): cumprido nas dúvidas na execução de carga; não cumprido no máximo dos votos (p99 3286 ms, máximo 3304 ms) por conflitos de deadlock nas transações `Serializable`.
+- RNF01 (atualização em tempo real até 2 s). No ensaio histórico com 200 alunos simulados, as latências observadas nas dúvidas ficaram abaixo de 2 s. O script original contou as entregas em agregado, sem validar que cada destinatário recebeu cada evento uma única vez. Nos votos, o p99 (3286 ms) e o máximo (3304 ms) ultrapassaram o limiar. O teste de fumo posterior verificou entregas únicas com cinco alunos. A validação com o script atualizado para 200 alunos continua pendente.
 - RNF07 (200 utilizadores simultâneos por sala): 200 alunos simulados e o dono ficaram ligados ao hub, com 271 conflitos 409 em 471 tentativas de `join`. A validação integral com atividade de browser está pendente.
 - RNF08 (carregamento inicial abaixo de 3 s em 4G): apenas estimado por bytes transferidos (402 ms). Não houve medição em browser com rede 4G.
 - Os ensaios correram em loopback, na mesma máquina e com clientes simulados. Não incluem latência real, TLS, DNS nem renderização no browser.
