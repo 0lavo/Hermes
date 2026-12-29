@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { useTheme } from '@/composables/useTheme'
 
 const { isDark, toggleTheme } = useTheme()
@@ -8,7 +9,7 @@ const { isDark, toggleTheme } = useTheme()
   <button
     type="button"
     @click="toggleTheme"
-    :aria-label="isDark ? 'Ativar modo claro' : 'Ativar modo escuro'"
+    :aria-label="isDark ? t('Ativar modo claro') : t('Ativar modo escuro')"
     class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-rule bg-panel text-graphite transition-colors duration-150 hover:border-rule-strong hover:text-ink cursor-pointer"
   >
     <!-- Ícone de Sol -->

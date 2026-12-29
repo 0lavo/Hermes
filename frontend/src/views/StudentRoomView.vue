@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, translateMessage } from '@/i18n'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
@@ -144,30 +145,30 @@ onBeforeUnmount(() => {
         class="shrink-0"
         @click="handleLeaveRoom"
       >
-        Leave room
+        {{ t('Leave room') }}
       </BaseButton>
     </HermesHeader>
 
     <main class="room-content flex w-full max-w-4xl flex-1 flex-col mx-auto px-4 sm:px-6 py-4 sm:py-5">
       <BaseCard v-if="roomError || connectionError" class="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 p-3!">
-        <p role="alert" class="text-sm font-medium text-pen">{{ roomError || connectionError }}</p>
+        <p role="alert" class="text-sm font-medium text-pen">{{ translateMessage(roomError || connectionError) }}</p>
         <BaseButton variant="secondary" :disabled="checkingSession" @click="syncRoom(true)">
-          Try again
+          {{ t('Try again') }}
         </BaseButton>
       </BaseCard>
-      <p v-else-if="!room" role="status" class="text-sm text-muted">Loading classroom...</p>
+      <p v-else-if="!room" role="status" class="text-sm text-muted">{{ t('Loading classroom...') }}</p>
 
       <RoomHeader v-if="room" :name="room.name" :code="room.code" inline-actions class="shrink-0">
         <div
           role="group"
-          aria-label="Room options"
+          :aria-label="t('Room options')"
           class="inline-flex items-center gap-1 rounded-lg border border-biro bg-biro-soft px-2 py-1"
         >
           <p class="flex flex-col">
-            <span class="text-xs font-semibold text-muted">Identity</span>
+            <span class="text-xs font-semibold text-muted">{{ t('Identity') }}</span>
             <span class="inline-grid text-sm font-bold leading-tight text-biro">
-              <span aria-hidden="true" class="invisible col-start-1 row-start-1">Anonymous</span>
-              <span aria-live="polite" class="col-start-1 row-start-1">{{ room.anonymous ? 'Anonymous' : 'Visible' }}</span>
+              <span aria-hidden="true" class="invisible col-start-1 row-start-1">{{ t('Anonymous') }}</span>
+              <span aria-live="polite" class="col-start-1 row-start-1">{{ room.anonymous ? t('Anonymous') : t('Visible') }}</span>
             </span>
           </p>
           <BaseButton
@@ -175,8 +176,8 @@ onBeforeUnmount(() => {
             variant="ghost"
             size="sm"
             class="size-11 shrink-0 p-0! enabled:text-biro! enabled:hover:bg-panel!"
-            title="Change identity"
-            :aria-label="room.anonymous ? 'Change identity (currently Anonymous)' : 'Change identity (currently Visible)'"
+            :title="t('Change identity')"
+            :aria-label="room.anonymous ? t('Change identity (currently Anonymous)') : t('Change identity (currently Visible)')"
             :disabled="checkingSession || isSubmitting || isChangingIdentity"
             @click="isIdentityOpen = true"
           >
@@ -199,10 +200,10 @@ onBeforeUnmount(() => {
       <section v-if="room" aria-labelledby="questions-heading" class="room-questions flex flex-1 flex-col">
         <div class="flex shrink-0 items-baseline justify-between gap-3 mb-2">
           <h2 id="questions-heading" class="text-lg sm:text-xl font-bold text-ink">
-            Class questions
+            {{ t('Class questions') }}
           </h2>
           <span class="text-sm text-muted tabular-nums">
-            {{ sortedQuestions.length }} questions
+            {{ t(sortedQuestions.length === 1 ? '{count} question' : '{count} questions', { count: sortedQuestions.length }) }}
           </span>
         </div>
 
@@ -211,19 +212,19 @@ onBeforeUnmount(() => {
           role="status"
           class="text-sm text-muted"
         >
-          Loading questions...
+          {{ t('Loading questions...') }}
         </p>
 
         <BaseCard v-if="loadError" class="mb-4">
           <p role="alert" class="text-sm font-medium text-pen mb-3">
-            {{ loadError }}
+            {{ translateMessage(loadError) }}
           </p>
           <BaseButton
             variant="secondary"
             :disabled="isLoading"
             @click="refreshQuestions"
           >
-            Try again
+            {{ t('Try again') }}
           </BaseButton>
         </BaseCard>
 
@@ -237,10 +238,10 @@ onBeforeUnmount(() => {
           class="py-8 text-center"
         >
           <p class="font-semibold text-ink">
-            No questions yet
+            {{ t('No questions yet') }}
           </p>
           <p class="text-sm text-muted mt-2">
-            Be the first to ask a question.
+            {{ t('Be the first to ask a question.') }}
           </p>
         </BaseCard>
 
@@ -286,7 +287,7 @@ onBeforeUnmount(() => {
           for="question-text"
           class="text-base sm:text-lg font-bold text-ink"
         >
-          What's on your mind?
+          {{ t('What\'s on your mind?') }}
         </label>
 
         <div>
@@ -295,7 +296,7 @@ onBeforeUnmount(() => {
             v-model="draft"
             rows="2"
             :maxlength="QUESTION_MAX_LENGTH"
-            placeholder="Type your question here..."
+            :placeholder="t('Type your question here...')"
             :disabled="isSubmitting"
             @keydown="handleTextareaKeydown"
             class="block w-full resize-y min-h-18 max-h-[25dvh] rounded-lg border border-rule-strong bg-panel
@@ -306,7 +307,7 @@ onBeforeUnmount(() => {
           ></textarea>
 
           <div class="mt-1 flex items-center justify-between gap-3 text-xs text-muted">
-            <span>{{ room.anonymous ? 'Posting anonymously' : 'Posting with your name' }}</span>
+            <span>{{ room.anonymous ? t('Posting anonymously') : t('Posting with your name') }}</span>
             <span class="tabular-nums">{{ draft.length }} / {{ QUESTION_MAX_LENGTH }}</span>
           </div>
         </div>
@@ -317,7 +318,7 @@ onBeforeUnmount(() => {
           role="alert"
           class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen"
         >
-          {{ actionError }}
+          {{ translateMessage(actionError) }}
         </p>
 
         <BaseButton
@@ -325,7 +326,7 @@ onBeforeUnmount(() => {
           class="w-full sm:w-auto sm:self-end"
           :disabled="checkingSession || isSubmitting || isChangingIdentity || !draft.trim() || Boolean(loadError)"
         >
-          {{ isSubmitting ? 'Submitting...' : 'Submit question' }}
+          {{ isSubmitting ? t('Submitting...') : t('Submit question') }}
         </BaseButton>
       </form>
     </footer>

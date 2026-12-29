@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App.vue'
 import GoogleLoginButton from '@/components/auth/GoogleLoginButton.vue'
 import router from '@/router'
+import { setLanguage } from '@/i18n'
 import { api } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 
@@ -84,6 +85,39 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.useRealTimers()
+})
+
+it('alterna PT e EN no login sem perder a palavra-passe introduzida', async () => {
+  const wrapper = await open('/login')
+  const input = wrapper.get<HTMLInputElement>('[autocomplete="current-password"]')
+  const eye = wrapper.get('button[aria-label="Mostrar palavra-passe"]')
+  const selector = wrapper.get('select[aria-label="Idioma"]')
+
+  try {
+    expect(document.documentElement.lang).toBe('pt-PT')
+    await input.setValue(password)
+    expect(input.attributes('type')).toBe('password')
+    await eye.trigger('click')
+    expect(input.attributes('type')).toBe('text')
+    expect(eye.attributes('aria-label')).toBe('Ocultar palavra-passe')
+
+    await selector.setValue('en')
+    expect(document.documentElement.lang).toBe('en-GB')
+    expect(writeLocalStorage).toHaveBeenLastCalledWith('hermes-language', 'en')
+    expect(wrapper.get('h1').text()).toBe('Sign in')
+    expect(eye.attributes('aria-label')).toBe('Hide password')
+    expect(input.element.value).toBe(password)
+
+    await eye.trigger('click')
+    expect(input.attributes('type')).toBe('password')
+    expect(eye.attributes('aria-label')).toBe('Show password')
+    expect(adapter).not.toHaveBeenCalled()
+
+    await selector.setValue('pt')
+    expect(wrapper.get('h1').text()).toBe('Iniciar sessão')
+  } finally {
+    setLanguage('pt')
+  }
 })
 
 describe('Confirmação de e-mail', () => {
@@ -352,7 +386,7 @@ describe('Respostas de autenticação', () => {
       expect(initialize).toHaveBeenCalledOnce()
       expect(renderButton).toHaveBeenCalledExactlyOnceWith(
         registerButton.element.firstElementChild,
-        expect.objectContaining({ width: 320 }),
+        expect.objectContaining({ width: 320, locale: 'pt_PT' }),
       )
       const { callback, client_id } = initialize.mock.calls[0]![0]
       expect(client_id).toBe('hermes-test-client')
@@ -381,7 +415,7 @@ describe('Respostas de autenticação', () => {
       expect(renderButton).toHaveBeenCalledTimes(2)
       expect(renderButton).toHaveBeenLastCalledWith(
         lastButton.element.firstElementChild,
-        expect.objectContaining({ width: 320 }),
+        expect.objectContaining({ width: 320, locale: 'pt_PT' }),
       )
       await router.push('/forgot-password')
       await flushPromises()

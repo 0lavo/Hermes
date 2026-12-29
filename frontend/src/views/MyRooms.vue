@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, t, translateMessage } from '@/i18n'
 import { computed, onMounted, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
@@ -298,11 +299,11 @@ watch([dateFilter, archivedRooms], () => {
   }
 })
 
-function formatDateTime(raw: string): string {
+function formatDateTime(raw: string, dateLocale = locale.value): string {
   const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return 'Date unavailable'
+  if (Number.isNaN(date.getTime())) return t('Date unavailable')
 
-  return date.toLocaleString('pt-PT', {
+  return date.toLocaleString(dateLocale, {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
@@ -579,7 +580,7 @@ function handleExportCsv() {
     room.name,
     getRoomDescription(room),
     room.code,
-    formatDateTime(getRoomDateValue(room)),
+    formatDateTime(getRoomDateValue(room), 'pt-PT'),
     normalizeStatus(room.status),
   ])
 
@@ -640,7 +641,7 @@ onMounted(async () => {
         variant="danger"
         @click="handleLogout"
       >
-        Logout
+        {{ t('Logout') }}
       </BaseButton>
     </HermesHeader>
 
@@ -649,7 +650,7 @@ onMounted(async () => {
         class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-8 sm:mb-10"
       >
         <h1 class="text-[28px] sm:text-4xl font-bold tracking-tight text-ink">
-          Hello, {{ firstName }}.
+          {{ t('Hello,') }} {{ firstName }}.
         </h1>
 
         <div class="flex flex-col sm:flex-row gap-2.5 w-full sm:w-auto">
@@ -659,7 +660,7 @@ onMounted(async () => {
             class="w-full sm:w-auto"
             @click="openJoinModal"
           >
-            Join a room
+            {{ t('Join a room') }}
           </BaseButton>
           <BaseButton
             type="button"
@@ -670,7 +671,7 @@ onMounted(async () => {
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
               <path d="M12 5v14M5 12h14" />
             </svg>
-            Create a room
+            {{ t('Create a room') }}
           </BaseButton>
         </div>
       </div>
@@ -680,18 +681,18 @@ onMounted(async () => {
         role="alert"
         class="mb-6 rounded-lg bg-pen-soft px-4 py-3 text-sm font-medium text-pen"
       >
-        {{ errorMessage }}
+        {{ translateMessage(errorMessage) }}
       </p>
 
       <div role="status">
         <p v-if="createdRoomCode" class="mb-6 rounded-lg bg-live-soft px-4 py-3 text-sm font-medium text-live">
-          Room created successfully.
+          {{ t('Room created successfully.') }}
         </p>
       </div>
 
       <div
         role="tablist"
-        aria-label="Room lists"
+        :aria-label="t('Room lists')"
         class="mb-5 grid grid-cols-3 gap-1 border-b border-rule-strong sm:flex sm:pr-44"
         @keydown="handleTabKeydown"
       >
@@ -710,7 +711,7 @@ onMounted(async () => {
             : 'border-transparent text-muted hover:bg-panel-2 hover:text-ink'"
           @click="selectedTab = tab.id"
         >
-          {{ tab.label }}
+          {{ t(tab.label) }}
         </button>
       </div>
 
@@ -727,21 +728,21 @@ onMounted(async () => {
             id="room-filter"
             name="roomFilter"
             v-model="roomFilter"
-            aria-label="Filter rooms"
+            :aria-label="t('Filter rooms')"
             class="w-full sm:w-auto min-h-10 rounded-lg border border-rule-strong bg-panel px-3 py-2 text-sm font-medium text-ink focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
           >
-            <option value="all">All rooms ({{ allActivePool.length }})</option>
-            <option value="Live">Live (Active)</option>
+            <option value="all">{{ t('All rooms ({count})', { count: allActivePool.length }) }}</option>
+            <option value="Live">{{ t('Live (Active)') }}</option>
           </select>
         </div>
 
         <p v-if="isLoading" role="status" class="text-sm text-muted">
-          Loading rooms...
+          {{ t('Loading rooms...') }}
         </p>
 
         <BaseCard v-else-if="roomsLoadError" class="mb-4 flex flex-col items-center gap-3 py-10">
-          <p role="alert" class="text-sm font-medium text-pen">{{ roomsLoadError }}</p>
-          <BaseButton variant="secondary" size="sm" @click="loadRooms()">Try again</BaseButton>
+          <p role="alert" class="text-sm font-medium text-pen">{{ translateMessage(roomsLoadError) }}</p>
+          <BaseButton variant="secondary" size="sm" @click="loadRooms()">{{ t('Try again') }}</BaseButton>
         </BaseCard>
 
         <BaseCard
@@ -749,7 +750,7 @@ onMounted(async () => {
           class="py-10 text-center"
         >
           <p class="text-sm font-medium text-muted">
-            No active or ready rooms available.
+            {{ t('No active or ready rooms available.') }}
           </p>
         </BaseCard>
 
@@ -768,7 +769,7 @@ onMounted(async () => {
                 :variant="normalizeStatus(room.status) === 'Live' ? 'live' : 'ready'"
                 :dot="true"
               >
-                {{ normalizeStatus(room.status) === 'Live' ? 'Live' : 'Ready' }}
+                {{ t(normalizeStatus(room.status)) }}
               </BaseBadge>
 
               <h3 class="mt-3 text-lg font-bold text-ink leading-snug break-words">
@@ -786,7 +787,7 @@ onMounted(async () => {
               >
                 <div class="min-w-0">
                   <span class="block text-xs font-semibold text-muted">
-                    Room code
+                    {{ t('Room code') }}
                   </span>
                   <span
                     class="block truncate text-2xl font-bold tracking-[0.08em] text-biro tabular-nums"
@@ -802,7 +803,7 @@ onMounted(async () => {
                   class="shrink-0"
                   @click="handleCopyCode(room)"
                 >
-                  {{ copiedKey === room.code ? 'Copied!' : 'Copy' }}
+                  {{ copiedKey === room.code ? t('Copied!') : t('Copy') }}
                 </BaseButton>
               </div>
             </div>
@@ -815,7 +816,7 @@ onMounted(async () => {
                 block
                 @click="openDashboard(room.code)"
               >
-                Open live dashboard
+                {{ t('Open live dashboard') }}
               </BaseButton>
               <BaseButton
                 v-else
@@ -824,7 +825,7 @@ onMounted(async () => {
                 block
                 @click="requestStartRoom(room)"
               >
-                Start
+                {{ t('Start') }}
               </BaseButton>
 
               <div class="flex flex-wrap gap-2">
@@ -836,7 +837,7 @@ onMounted(async () => {
                   class="flex-1 whitespace-nowrap"
                   @click="requestEndRoom(room)"
                 >
-                  End room
+                  {{ t('End room') }}
                 </BaseButton>
 
                 <BaseButton
@@ -846,7 +847,7 @@ onMounted(async () => {
                   class="flex-1 whitespace-nowrap"
                   @click="openHistory(room.code)"
                 >
-                  View history
+                  {{ t('View history') }}
                 </BaseButton>
 
                 <BaseButton
@@ -855,10 +856,10 @@ onMounted(async () => {
                   size="sm"
                   class="flex-1 whitespace-nowrap"
                   :disabled="normalizeStatus(room.status) === 'Live' || isRoomBusy(room.code)"
-                  :title="normalizeStatus(room.status) === 'Live' ? 'End the active session before archiving' : undefined"
+                  :title="normalizeStatus(room.status) === 'Live' ? t('End the active session before archiving') : undefined"
                   @click="requestArchiveRoom(room)"
                 >
-                  {{ isRoomBusy(room.code, 'archive') ? 'Archiving...' : 'Archive' }}
+                  {{ isRoomBusy(room.code, 'archive') ? t('Archiving...') : t('Archive') }}
                 </BaseButton>
               </div>
             </div>
@@ -872,7 +873,7 @@ onMounted(async () => {
             :aria-expanded="showAllRooms"
             @click="showAllRooms = !showAllRooms"
           >
-            {{ showAllRooms ? 'Show less' : 'Show all rooms' }}
+            {{ showAllRooms ? t('Show less') : t('Show all rooms') }}
           </BaseButton>
         </div>
       </section>
@@ -885,16 +886,16 @@ onMounted(async () => {
         tabindex="0"
       >
         <p v-if="isLoadingJoinedRooms" role="status" class="text-sm text-muted">
-          Loading joined rooms...
+          {{ t('Loading joined rooms...') }}
         </p>
 
         <BaseCard v-else-if="joinedRoomsError" class="flex flex-col items-center gap-3 py-10">
-          <p role="alert" class="text-sm font-medium text-pen">{{ joinedRoomsError }}</p>
-          <BaseButton variant="secondary" size="sm" @click="loadJoinedRooms">Try again</BaseButton>
+          <p role="alert" class="text-sm font-medium text-pen">{{ translateMessage(joinedRoomsError) }}</p>
+          <BaseButton variant="secondary" size="sm" @click="loadJoinedRooms">{{ t('Try again') }}</BaseButton>
         </BaseCard>
 
         <BaseCard v-else-if="joinedRooms.length === 0" class="py-10 text-center">
-          <p class="text-sm font-medium text-muted">You haven’t joined any rooms yet.</p>
+          <p class="text-sm font-medium text-muted">{{ t('You haven’t joined any rooms yet.') }}</p>
         </BaseCard>
 
         <div v-else class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -906,16 +907,16 @@ onMounted(async () => {
           >
             <div>
               <BaseBadge :variant="room.status === 'active' ? 'live' : 'ended'" dot>
-                {{ room.status === 'active' ? 'Live' : 'Ended' }}
+                {{ room.status === 'active' ? t('Live') : t('Ended') }}
               </BaseBadge>
               <h3 class="mt-3 break-words text-lg font-bold leading-snug text-ink">{{ room.name }}</h3>
               <dl class="mt-3 grid gap-2 text-sm">
                 <div>
-                  <dt class="text-xs font-semibold text-muted">Teacher</dt>
+                  <dt class="text-xs font-semibold text-muted">{{ t('Teacher') }}</dt>
                   <dd class="break-words text-ink">{{ room.ownerName }}</dd>
                 </div>
                 <div>
-                  <dt class="text-xs font-semibold text-muted">Last joined</dt>
+                  <dt class="text-xs font-semibold text-muted">{{ t('Last joined') }}</dt>
                   <dd class="text-ink">
                     <time :datetime="room.lastJoinedAt">{{ formatDateTime(room.lastJoinedAt) }}</time>
                   </dd>
@@ -923,7 +924,7 @@ onMounted(async () => {
               </dl>
             </div>
             <BaseButton v-if="room.status === 'active'" block @click="openRejoinModal(room)">
-              Rejoin room
+              {{ t('Rejoin room') }}
             </BaseButton>
           </BaseCard>
         </div>
@@ -941,7 +942,7 @@ onMounted(async () => {
         >
           <div>
             <p class="text-sm text-muted">
-              Archived rooms and past session history
+              {{ t('Archived rooms and past session history') }}
             </p>
           </div>
 
@@ -950,13 +951,13 @@ onMounted(async () => {
               id="archive-date-filter"
               name="dateFilter"
               v-model="dateFilter"
-              aria-label="Filter by Date"
+              :aria-label="t('Filter by Date')"
               class="w-full sm:w-auto min-h-10 rounded-lg border border-rule-strong bg-panel px-3 py-2 text-sm font-medium text-ink focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
             >
-              <option value="all">Filter by Date</option>
-              <option value="today">Last 24 hours</option>
-              <option value="week">Last 7 days</option>
-              <option value="month">Last 30 days</option>
+              <option value="all">{{ t('Filter by Date') }}</option>
+              <option value="today">{{ t('Last 24 hours') }}</option>
+              <option value="week">{{ t('Last 7 days') }}</option>
+              <option value="month">{{ t('Last 30 days') }}</option>
             </select>
 
             <BaseButton
@@ -966,17 +967,17 @@ onMounted(async () => {
               :disabled="isLoading || Boolean(roomsLoadError) || archivedRooms.length === 0"
               @click="handleExportCsv"
             >
-              Export All (.CSV)
+              {{ t('Export All (.CSV)') }}
             </BaseButton>
           </div>
         </div>
 
         <BaseCard v-if="isLoading" class="py-10 text-center">
-          <p role="status" class="text-sm text-muted">Loading archived rooms...</p>
+          <p role="status" class="text-sm text-muted">{{ t('Loading archived rooms...') }}</p>
         </BaseCard>
         <BaseCard v-else-if="roomsLoadError" class="flex flex-col items-center gap-3 py-10">
-          <p role="alert" class="text-sm font-medium text-pen">{{ roomsLoadError }}</p>
-          <BaseButton variant="secondary" size="sm" @click="loadRooms()">Try again</BaseButton>
+          <p role="alert" class="text-sm font-medium text-pen">{{ translateMessage(roomsLoadError) }}</p>
+          <BaseButton variant="secondary" size="sm" @click="loadRooms()">{{ t('Try again') }}</BaseButton>
         </BaseCard>
 
         <div v-else class="overflow-hidden rounded-xl border border-rule bg-panel">
@@ -985,7 +986,7 @@ onMounted(async () => {
               v-if="archivedRooms.length === 0"
               class="px-4 py-8 text-center text-sm text-muted"
             >
-              No archived rooms yet.
+              {{ t('No archived rooms yet.') }}
             </div>
 
             <div
@@ -1006,7 +1007,7 @@ onMounted(async () => {
                   </p>
                 </div>
                 <BaseBadge variant="ended" class="shrink-0">
-                  {{ normalizeStatus(room.status) }}
+                  {{ t(normalizeStatus(room.status)) }}
                 </BaseBadge>
               </div>
 
@@ -1023,7 +1024,7 @@ onMounted(async () => {
                   block
                   @click="openHistory(room.code)"
                 >
-                  View history
+                  {{ t('View history') }}
                 </BaseButton>
                 <BaseButton
                   type="button"
@@ -1033,7 +1034,7 @@ onMounted(async () => {
                   :disabled="isRoomBusy(room.code)"
                   @click="handleRestoreRoom(room)"
                 >
-                  {{ isRoomBusy(room.code, 'restore') ? 'Restoring...' : 'Restore' }}
+                  {{ isRoomBusy(room.code, 'restore') ? t('Restoring...') : t('Restore') }}
                 </BaseButton>
                 <BaseButton
                   type="button"
@@ -1043,7 +1044,7 @@ onMounted(async () => {
                   :disabled="isRoomBusy(room.code)"
                   @click="requestDeletePermanent(room)"
                 >
-                  Delete
+                  {{ t('Delete') }}
                 </BaseButton>
               </div>
             </div>
@@ -1055,11 +1056,11 @@ onMounted(async () => {
                 class="border-b border-rule bg-panel-2 text-xs font-semibold tracking-wide text-muted"
               >
                 <tr>
-                  <th class="px-5 py-3">SESSION NAME</th>
-                  <th class="px-5 py-3">ROOM CODE</th>
-                  <th class="px-5 py-3">DATE & TIME</th>
-                  <th class="px-5 py-3">STATUS</th>
-                  <th class="px-5 py-3 text-right">ACTIONS</th>
+                  <th class="px-5 py-3">{{ t('SESSION NAME') }}</th>
+                  <th class="px-5 py-3">{{ t('ROOM CODE') }}</th>
+                  <th class="px-5 py-3">{{ t('DATE & TIME') }}</th>
+                  <th class="px-5 py-3">{{ t('STATUS') }}</th>
+                  <th class="px-5 py-3 text-right">{{ t('ACTIONS') }}</th>
                 </tr>
               </thead>
 
@@ -1069,7 +1070,7 @@ onMounted(async () => {
                     colspan="5"
                     class="px-5 py-10 text-center text-sm text-muted"
                   >
-                    No archived rooms yet.
+                    {{ t('No archived rooms yet.') }}
                   </td>
                 </tr>
 
@@ -1100,7 +1101,7 @@ onMounted(async () => {
 
                   <td class="px-5 py-3">
                     <BaseBadge variant="ended">
-                      {{ normalizeStatus(room.status) }}
+                      {{ t(normalizeStatus(room.status)) }}
                     </BaseBadge>
                   </td>
 
@@ -1112,7 +1113,7 @@ onMounted(async () => {
                         size="sm"
                         @click="openHistory(room.code)"
                       >
-                        View history
+                        {{ t('View history') }}
                       </BaseButton>
 
                       <BaseButton
@@ -1122,7 +1123,7 @@ onMounted(async () => {
                         :disabled="isRoomBusy(room.code)"
                         @click="handleRestoreRoom(room)"
                       >
-                        {{ isRoomBusy(room.code, 'restore') ? 'Restoring...' : 'Restore' }}
+                        {{ isRoomBusy(room.code, 'restore') ? t('Restoring...') : t('Restore') }}
                       </BaseButton>
 
                       <BaseButton
@@ -1132,7 +1133,7 @@ onMounted(async () => {
                         :disabled="isRoomBusy(room.code)"
                         @click="requestDeletePermanent(room)"
                       >
-                        Delete permanently
+                        {{ t('Delete permanently') }}
                       </BaseButton>
                     </div>
                   </td>
@@ -1145,8 +1146,7 @@ onMounted(async () => {
             class="px-4 sm:px-5 py-3 border-t border-rule flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-sm text-muted"
           >
             <span class="tabular-nums">
-              Showing {{ archiveRangeStart }}–{{ archiveRangeEnd }} of
-              {{ archivedRooms.length }} past sessions
+              {{ t('Showing {start}–{end} of {total} past sessions', { start: archiveRangeStart, end: archiveRangeEnd, total: archivedRooms.length }) }}
             </span>
 
             <div class="flex items-center gap-2">
@@ -1157,7 +1157,7 @@ onMounted(async () => {
                 :disabled="currentPage <= 1"
                 @click="currentPage = Math.max(1, currentPage - 1)"
               >
-                Previous
+                {{ t('Previous') }}
               </BaseButton>
               <BaseButton
                 type="button"
@@ -1166,7 +1166,7 @@ onMounted(async () => {
                 :disabled="currentPage >= totalPages"
                 @click="currentPage = Math.min(totalPages, currentPage + 1)"
               >
-                Next
+                {{ t('Next') }}
               </BaseButton>
             </div>
           </div>
@@ -1184,22 +1184,22 @@ onMounted(async () => {
 
     <BaseModal
       :open="isCreateOpen"
-      title="Create a new room"
+      :title="t('Create a new room')"
       @close="closeCreateModal"
     >
       <form class="flex flex-col gap-4" @submit.prevent="handleCreateRoom">
         <BaseInput
           v-model="roomName"
           type="text"
-          label="Room name"
-          placeholder="e.g. Introduction to Biology"
+          :label="t('Room name')"
+          :placeholder="t('e.g. Introduction to Biology')"
           required
         />
         <BaseInput
           v-model="roomSubject"
           type="text"
-          label="Subject / Description (optional)"
-          placeholder="e.g. BIO 101 · Cell biology"
+          :label="t('Subject / Description (optional)')"
+          :placeholder="t('e.g. BIO 101 · Cell biology')"
         />
 
         <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-2">
@@ -1209,7 +1209,7 @@ onMounted(async () => {
             class="w-full sm:w-auto"
             @click="closeCreateModal"
           >
-            Cancel
+            {{ t('Cancel') }}
           </BaseButton>
           <BaseButton
             type="submit"
@@ -1217,7 +1217,7 @@ onMounted(async () => {
             class="w-full sm:w-auto"
             :disabled="isCreating"
           >
-            {{ isCreating ? 'Creating...' : 'Create room' }}
+            {{ isCreating ? t('Creating...') : t('Create room') }}
           </BaseButton>
         </div>
       </form>
@@ -1225,12 +1225,12 @@ onMounted(async () => {
 
     <BaseModal
       :open="roomToStart !== null"
-      title="Start room"
+      :title="t('Start room')"
       @close="cancelStartRoom"
     >
       <p class="text-sm text-graphite mb-5">
-        Are you sure you want to start
-        <strong class="text-ink">{{ roomToStart?.name }}</strong> and open the live dashboard?
+        {{ t('Are you sure you want to start') }}
+        <strong class="text-ink">{{ roomToStart?.name }}</strong> {{ t('and open the live dashboard?') }}
       </p>
 
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
@@ -1240,7 +1240,7 @@ onMounted(async () => {
           class="w-full sm:w-auto"
           @click="cancelStartRoom"
         >
-          Cancel
+          {{ t('Cancel') }}
         </BaseButton>
         <BaseButton
           type="button"
@@ -1249,7 +1249,7 @@ onMounted(async () => {
           :disabled="isStarting"
           @click="confirmStartRoom"
         >
-          {{ isStarting ? 'Starting...' : 'Start room' }}
+          {{ isStarting ? t('Starting...') : t('Start room') }}
         </BaseButton>
       </div>
     </BaseModal>
@@ -1258,16 +1258,16 @@ onMounted(async () => {
       :open="roomToArchive !== null"
       :close-on-backdrop="!roomToArchive || !isRoomBusy(roomToArchive.code, 'archive')"
       :close-on-escape="!roomToArchive || !isRoomBusy(roomToArchive.code, 'archive')"
-      title="Archive room"
+      :title="t('Archive room')"
       @close="cancelArchiveRoom"
     >
       <p class="text-sm text-graphite mb-5">
-        Are you sure you want to archive
-        <strong class="text-ink">{{ roomToArchive?.name }}</strong>? It will be moved to Archives without losing its data.
+        {{ t('Are you sure you want to archive') }}
+        <strong class="text-ink">{{ roomToArchive?.name }}</strong>{{ t('? It will be moved to Archives without losing its data.') }}
       </p>
 
       <p v-if="archiveError" role="alert" class="mb-5 text-sm font-medium text-pen">
-        {{ archiveError }}
+        {{ translateMessage(archiveError) }}
       </p>
 
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
@@ -1278,7 +1278,7 @@ onMounted(async () => {
           :disabled="Boolean(roomToArchive && isRoomBusy(roomToArchive.code, 'archive'))"
           @click="cancelArchiveRoom"
         >
-          Cancel
+          {{ t('Cancel') }}
         </BaseButton>
         <BaseButton
           type="button"
@@ -1287,7 +1287,7 @@ onMounted(async () => {
           :disabled="Boolean(roomToArchive && isRoomBusy(roomToArchive.code, 'archive'))"
           @click="confirmArchiveRoom"
         >
-          {{ roomToArchive && isRoomBusy(roomToArchive.code, 'archive') ? 'Archiving...' : 'Archive' }}
+          {{ roomToArchive && isRoomBusy(roomToArchive.code, 'archive') ? t('Archiving...') : t('Archive') }}
         </BaseButton>
       </div>
     </BaseModal>
@@ -1296,16 +1296,16 @@ onMounted(async () => {
       :open="roomToDelete !== null"
       :close-on-backdrop="!roomToDelete || !isRoomBusy(roomToDelete.code, 'delete')"
       :close-on-escape="!roomToDelete || !isRoomBusy(roomToDelete.code, 'delete')"
-      title="Delete permanently"
+      :title="t('Delete permanently')"
       @close="cancelDeletePermanent"
     >
       <p class="text-sm text-graphite mb-5">
-        This action cannot be undone. Are you sure you want to permanently delete
-        <strong class="text-ink">{{ roomToDelete?.name }}</strong> and all its history?
+        {{ t('This action cannot be undone. Are you sure you want to permanently delete') }}
+        <strong class="text-ink">{{ roomToDelete?.name }}</strong> {{ t('and all its history?') }}
       </p>
 
       <p v-if="deleteError" role="alert" class="mb-5 text-sm font-medium text-pen">
-        {{ deleteError }}
+        {{ translateMessage(deleteError) }}
       </p>
 
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
@@ -1316,7 +1316,7 @@ onMounted(async () => {
           :disabled="Boolean(roomToDelete && isRoomBusy(roomToDelete.code, 'delete'))"
           @click="cancelDeletePermanent"
         >
-          Cancel
+          {{ t('Cancel') }}
         </BaseButton>
         <BaseButton
           type="button"
@@ -1325,14 +1325,14 @@ onMounted(async () => {
           :disabled="Boolean(roomToDelete && isRoomBusy(roomToDelete.code, 'delete'))"
           @click="confirmDeletePermanent"
         >
-          {{ roomToDelete && isRoomBusy(roomToDelete.code, 'delete') ? 'Deleting...' : 'Delete permanently' }}
+          {{ roomToDelete && isRoomBusy(roomToDelete.code, 'delete') ? t('Deleting...') : t('Delete permanently') }}
         </BaseButton>
       </div>
     </BaseModal>
 
     <EndSessionModal
       :open="roomToEnd !== null"
-      title="End room"
+      :title="t('End room')"
       :room-name="roomToEnd?.name"
       :ending="isEnding"
       :danger="false"

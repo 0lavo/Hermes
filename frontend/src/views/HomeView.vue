@@ -1,5 +1,6 @@
 
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -26,7 +27,7 @@ async function handleLogout() {
     <!-- Cabeçalho -->
     <HermesHeader>
       <BaseButton variant="ghost" size="sm" @click="handleLogout">
-        Terminar sessão
+        {{ t('Terminar sessão') }}
       </BaseButton>
     </HermesHeader>
 
@@ -36,7 +37,7 @@ async function handleLogout() {
         class="flex flex-col gap-6 border-b border-rule pb-8 sm:flex-row sm:items-center sm:justify-between"
       >
         <h1 class="text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-          Olá, {{ authStore.user?.name }}.
+          {{ t('Olá,') }} {{ authStore.user?.name }}.
         </h1>
 
         <BaseButton
@@ -45,7 +46,7 @@ async function handleLogout() {
           class="w-full sm:w-auto"
           @click="isJoinModalOpen = true"
         >
-          Entrar numa sala
+          {{ t('Entrar numa sala') }}
         </BaseButton>
       </section>
     </main>

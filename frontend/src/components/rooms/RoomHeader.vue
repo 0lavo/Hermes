@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 
@@ -12,7 +13,7 @@ const props = defineProps<{
 const displayName = computed(() => props.name.replace(/ ·/g, '\u00a0·'))
 
 const status = ref<'idle' | 'copied' | 'error'>('idle')
-const copyLabel = computed(() => status.value === 'copied' ? 'Copied!' : status.value === 'error' ? 'Failed' : 'Copy')
+const copyLabel = computed(() => t(status.value === 'copied' ? 'Copied!' : status.value === 'error' ? 'Failed' : 'Copy'))
 let timer: ReturnType<typeof setTimeout> | undefined
 
 async function copyCode() {
@@ -78,7 +79,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         :class="inlineActions ? 'gap-1 px-2 py-1' : 'gap-3 px-4 py-2'"
       >
         <div class="flex" :class="inlineActions ? 'flex-col' : 'items-baseline gap-3'">
-          <span class="font-semibold text-muted" :class="inlineActions ? 'text-xs' : 'text-[13px]'">Classroom</span>
+          <span class="font-semibold text-muted" :class="inlineActions ? 'text-xs' : 'text-[13px]'">{{ t('Classroom') }}</span>
           <span
             class="font-bold leading-tight tracking-[0.08em] text-biro tabular-nums"
             :class="inlineActions ? 'text-lg' : 'text-[30px]'"
@@ -93,7 +94,7 @@ onBeforeUnmount(() => clearTimeout(timer))
           size="sm"
           class="shrink-0"
           :class="inlineActions ? 'size-11 p-0!' : 'min-h-9'"
-          :aria-label="`Copy room code ${code}`"
+          :aria-label="t('Copy room code {code}', { code })"
           :title="inlineActions ? copyLabel : undefined"
           @click="copyCode"
         >
@@ -120,7 +121,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       </div>
 
       <span class="sr-only" aria-live="polite">
-        {{ status === 'copied' ? 'Room code copied to clipboard.' : status === 'error' ? 'Could not copy room code.' : '' }}
+        {{ status === 'copied' ? t('Room code copied to clipboard.') : status === 'error' ? t('Could not copy room code.') : '' }}
       </span>
 
       <slot />

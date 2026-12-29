@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, translateMessage } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
@@ -46,9 +47,9 @@ const verificationSeconds = computed(() =>
 )
 const showsCode = computed(() => isConfirmation || !!destination.value)
 const requestLabel = computed(() => {
-  if (pending.value === 'request') return 'A pedir código…'
-  if (resendSeconds.value) return `Pedir código em ${resendSeconds.value}s`
-  return resendAfter.value ? 'Reenviar código' : 'Pedir código'
+  if (pending.value === 'request') return t('A pedir código…')
+  if (resendSeconds.value) return t('Pedir código em {seconds}s', { seconds: resendSeconds.value })
+  return t(resendAfter.value ? 'Reenviar código' : 'Pedir código')
 })
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -232,16 +233,15 @@ async function verifyCode() {
     <div class="flex flex-1 items-center justify-center px-4 py-10">
       <div class="w-full max-w-sm rounded-xl border border-rule bg-panel p-6 sm:p-8 shadow-[0_8px_24px_-12px_rgb(11_14_20/0.18)]">
         <h1 ref="heading" tabindex="-1" class="mb-6 text-[26px] font-bold tracking-tight text-ink">
-          {{ isConfirmation ? 'Confirmar e-mail' : showsCode ? 'Redefinir palavra-passe' : 'Recuperar palavra-passe' }}
+          {{ isConfirmation ? t('Confirmar e-mail') : showsCode ? t('Redefinir palavra-passe') : t('Recuperar palavra-passe') }}
         </h1>
 
         <p class="mb-5 text-sm text-muted">
-          Cada código é válido durante 10 minutos. Aguarda {{ resendDelaySeconds }} segundos entre
-          pedidos e utiliza o código mais recente que receberes.
+          {{ t('Cada código é válido durante 10 minutos. Aguarda {seconds} segundos entre pedidos e utiliza o código mais recente que receberes.', { seconds: resendDelaySeconds }) }}
         </p>
 
         <p role="status" :class="notice ? 'mb-5 rounded-lg bg-biro-soft p-3 text-sm text-ink' : 'sr-only'">
-          {{ notice }}
+          {{ translateMessage(notice) }}
         </p>
 
         <form ref="form" class="flex flex-col gap-5" novalidate @submit.prevent="showsCode ? verifyCode() : sendCode()">
@@ -257,17 +257,17 @@ async function verifyCode() {
               :disabled="!!pending"
               @click="changeEmail"
             >
-              Alterar e-mail
+              {{ t('Alterar e-mail') }}
             </BaseButton>
           </div>
           <BaseInput
             v-else
             v-model="email"
             type="email"
-            label="E-mail"
+            :label="t('E-mail')"
             autocomplete="email"
             :maxlength="256"
-            :error="errors.email"
+            :error="translateMessage(errors.email)"
             :disabled="!!pending"
             required
           />
@@ -275,10 +275,10 @@ async function verifyCode() {
           <BaseInput
             v-if="showsCode"
             v-model="code"
-            label="Código de 6 dígitos"
+            :label="t('Código de 6 dígitos')"
             inputmode="numeric"
             autocomplete="one-time-code"
-            :error="errors.code"
+            :error="translateMessage(errors.code)"
             :disabled="!!pending"
             required
           />
@@ -287,10 +287,10 @@ async function verifyCode() {
             <BaseInput
               v-model="password"
               type="password"
-              label="Nova palavra-passe"
+              :label="t('Nova palavra-passe')"
               autocomplete="new-password"
-              hint="Entre 8 e 100 caracteres."
-              :error="errors.password"
+              :hint="t('Entre 8 e 100 caracteres.')"
+              :error="translateMessage(errors.password)"
               :disabled="!!pending"
               password-toggle
               required
@@ -298,9 +298,9 @@ async function verifyCode() {
             <BaseInput
               v-model="confirmPassword"
               type="password"
-              label="Confirmar nova palavra-passe"
+              :label="t('Confirmar nova palavra-passe')"
               autocomplete="new-password"
-              :error="errors.confirmPassword"
+              :error="translateMessage(errors.confirmPassword)"
               :disabled="!!pending"
               password-toggle
               required
@@ -308,7 +308,7 @@ async function verifyCode() {
           </template>
 
           <p v-if="errorMessage" role="alert" class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen">
-            {{ errorMessage }}
+            {{ translateMessage(errorMessage) }}
           </p>
 
           <BaseButton
@@ -317,9 +317,9 @@ async function verifyCode() {
             block
             :disabled="!!pending || verificationSeconds > 0"
           >
-            {{ pending === 'verify' ? 'A validar código…'
-              : verificationSeconds > 0 ? `Aguarda ${verificationSeconds}s`
-              : isConfirmation ? 'Confirmar e-mail' : 'Redefinir palavra-passe' }}
+            {{ pending === 'verify' ? t('A validar código…')
+              : verificationSeconds > 0 ? t('Aguarda {seconds}s', { seconds: verificationSeconds })
+              : isConfirmation ? t('Confirmar e-mail') : t('Redefinir palavra-passe') }}
           </BaseButton>
           <BaseButton
             :type="showsCode ? 'button' : 'submit'"
@@ -336,7 +336,7 @@ async function verifyCode() {
           :to="{ name: 'login' }"
           class="mt-6 inline-block rounded-sm text-sm font-semibold text-biro underline-offset-4 hover:underline"
         >
-          Voltar ao Login
+          {{ t('Voltar ao Login') }}
         </RouterLink>
       </div>
     </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, translateMessage } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import axios from 'axios'
 
@@ -131,37 +132,37 @@ async function handleSubmit() {
 <template>
   <BaseModal
     :open="open"
-    :title="rejoinRoom ? 'Voltar a entrar na sala' : isChangingIdentity ? 'Alterar identidade' : 'Entrar numa sala'"
+    :title="rejoinRoom ? t('Voltar a entrar na sala') : isChangingIdentity ? t('Alterar identidade') : t('Entrar numa sala')"
     :close-on-backdrop="!isSubmitting"
     :close-on-escape="!isSubmitting"
     @close="handleClose"
   >
     <form class="flex flex-col gap-6" @submit.prevent="handleSubmit">
       <p v-if="rejoinRoom" class="text-sm text-graphite">
-        Confirma como queres voltar a entrar em <strong class="text-ink">{{ rejoinRoom.name }}</strong>.
+        {{ t('Confirma como queres voltar a entrar em') }} <strong class="text-ink">{{ rejoinRoom.name }}</strong>.
       </p>
       <p v-else-if="!roomCode" class="text-sm text-graphite">
-        Introduz o código de 6 dígitos fornecido pelo professor.
+        {{ t('Introduz o código de 6 dígitos fornecido pelo professor.') }}
       </p>
 
       <BaseInput
         v-if="!roomCode && !rejoinRoom"
         id="join-room-code"
         v-model="code"
-        label="Código da sala"
+        :label="t('Código da sala')"
         type="text"
         inputmode="numeric"
         :maxlength="6"
         autocomplete="off"
-        placeholder="Ex.: 482913"
+        :placeholder="t('Ex.: 482913')"
         :disabled="isSubmitting"
-        :error="codeError"
+        :error="translateMessage(codeError)"
         required
       />
 
       <fieldset class="flex flex-col gap-3" :disabled="isSubmitting">
         <legend class="mb-3 text-sm font-semibold text-ink">
-          Como queres participar?
+          {{ t('Como queres participar?') }}
         </legend>
 
         <label
@@ -176,9 +177,9 @@ async function handleSubmit() {
             class="h-4 w-4 accent-biro"
           />
           <span class="flex flex-col gap-1">
-            <span class="text-sm font-semibold text-ink">Mostrar o meu nome</span>
+            <span class="text-sm font-semibold text-ink">{{ t('Mostrar o meu nome') }}</span>
             <span class="text-xs text-muted">
-              Participar com a minha identidade visível.
+              {{ t('Participar com a minha identidade visível.') }}
             </span>
           </span>
         </label>
@@ -195,23 +196,23 @@ async function handleSubmit() {
             class="h-4 w-4 accent-biro"
           />
           <span class="flex flex-col gap-1">
-            <span class="text-sm font-semibold text-ink">Participar anonimamente</span>
+            <span class="text-sm font-semibold text-ink">{{ t('Participar anonimamente') }}</span>
             <span class="text-xs text-muted">
-              O professor e os colegas não verão o meu nome nas dúvidas que enviar.
+              {{ t('O professor e os colegas não verão o meu nome nas dúvidas que enviar.') }}
             </span>
           </span>
         </label>
 
         <p v-if="choiceError" role="alert" class="text-xs font-medium text-pen">
-          {{ choiceError }}
+          {{ translateMessage(choiceError) }}
         </p>
       </fieldset>
 
       <p class="text-xs text-muted">
         {{
           isChangingIdentity
-            ? 'A alteração aplica-se às próximas dúvidas.'
-            : 'Podes alterar esta escolha voltando a entrar na sala.'
+            ? t('A alteração aplica-se às próximas dúvidas.')
+            : t('Podes alterar esta escolha voltando a entrar na sala.')
         }}
       </p>
 
@@ -220,20 +221,20 @@ async function handleSubmit() {
         role="alert"
         class="rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen"
       >
-        {{ serverError }}
+        {{ translateMessage(serverError) }}
       </p>
 
       <div class="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <BaseButton variant="secondary" :disabled="isSubmitting" @click="handleClose">
-          Cancelar
+          {{ t('Cancelar') }}
         </BaseButton>
 
         <BaseButton
           type="submit"
           :disabled="isSubmitting || blocked || isUnchangedIdentity || isRejoinUnavailable"
         >
-          <template v-if="isChangingIdentity">{{ isSubmitting ? 'A guardar...' : 'Guardar' }}</template>
-          <template v-else>{{ isSubmitting ? 'A entrar...' : 'Entrar na sala' }}</template>
+          <template v-if="isChangingIdentity">{{ isSubmitting ? t('A guardar...') : t('Guardar') }}</template>
+          <template v-else>{{ isSubmitting ? t('Joining...') : t('Entrar na sala') }}</template>
         </BaseButton>
       </div>
     </form>

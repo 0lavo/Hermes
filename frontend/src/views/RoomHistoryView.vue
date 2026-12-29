@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, t, translateMessage } from '@/i18n'
 import { ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
@@ -100,7 +101,7 @@ watch([() => props.code, selectedSessionId, detailRetry], async ([code, id], _, 
     <HermesHeader>
       <ThemeToggle />
       <BaseButton variant="secondary" @click="router.push({ name: 'MyRooms' })">
-        My Rooms
+        {{ t('My Rooms') }}
       </BaseButton>
     </HermesHeader>
 
@@ -108,35 +109,35 @@ watch([() => props.code, selectedSessionId, detailRetry], async ([code, id], _, 
       <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <p class="text-xs font-semibold uppercase tracking-wider text-muted">
-            Sala {{ code }}
+            {{ t('Sala') }} {{ code }}
           </p>
-          <h1 class="text-2xl font-bold text-ink sm:text-3xl">Histórico de sessões</h1>
+          <h1 class="text-2xl font-bold text-ink sm:text-3xl">{{ t('Histórico de sessões') }}</h1>
         </div>
       </div>
 
       <p v-if="loadingList" role="status" class="text-sm text-muted">
-        A carregar sessões encerradas...
+        {{ t('A carregar sessões encerradas...') }}
       </p>
 
       <BaseCard v-else-if="listError" class="p-6">
-        <p role="alert" class="text-sm font-medium text-pen">{{ listError.message }}</p>
+        <p role="alert" class="text-sm font-medium text-pen">{{ translateMessage(listError.message) }}</p>
         <div class="mt-4 flex flex-wrap gap-2">
           <BaseButton v-if="listError.retryable" variant="secondary" size="sm" @click="listRetry++">
-            Tentar novamente
+            {{ t('Tentar novamente') }}
           </BaseButton>
           <BaseButton variant="primary" size="sm" @click="router.push({ name: 'MyRooms' })">
-            Voltar a My Rooms
+            {{ t('Voltar a My Rooms') }}
           </BaseButton>
         </div>
       </BaseCard>
 
       <BaseCard v-else-if="sessions.length === 0" class="p-8 text-center">
-        <p class="font-semibold text-ink">Sem sessões encerradas</p>
-        <p class="mt-1 text-sm text-muted">Esta sala ainda não tem histórico registado.</p>
+        <p class="font-semibold text-ink">{{ t('Sem sessões encerradas') }}</p>
+        <p class="mt-1 text-sm text-muted">{{ t('Esta sala ainda não tem histórico registado.') }}</p>
       </BaseCard>
 
       <div v-else class="grid grid-cols-1 gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        <aside aria-label="Sessões encerradas" class="flex flex-col gap-2">
+        <aside :aria-label="t('Sessões encerradas')" class="flex flex-col gap-2">
           <button
             v-for="session in sessions"
             :key="session.id"
@@ -149,30 +150,30 @@ watch([() => props.code, selectedSessionId, detailRetry], async ([code, id], _, 
           >
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm font-semibold">
-                Sessão #{{ session.id }}
+                {{ t('Sessão #') }}{{ session.id }}
               </span>
               <span
                 class="rounded-md bg-panel-2 px-2 py-1 text-xs font-semibold text-muted tabular-nums"
               >
-                {{ session.questions }} dúvidas
+                {{ t(session.questions === 1 ? '{count} question' : '{count} questions', { count: session.questions }) }}
               </span>
             </div>
             <p class="mt-1 text-xs text-muted tabular-nums">
-              Início <time :datetime="session.startedAt">{{ new Date(session.startedAt).toLocaleString('pt-PT') }}</time>
+              {{ t('Início') }} <time :datetime="session.startedAt">{{ new Date(session.startedAt).toLocaleString(locale) }}</time>
             </p>
             <p class="mt-1 text-xs text-muted tabular-nums">
-              Fim <time :datetime="session.endedAt">{{ new Date(session.endedAt).toLocaleString('pt-PT') }}</time>
+              {{ t('Fim') }} <time :datetime="session.endedAt">{{ new Date(session.endedAt).toLocaleString(locale) }}</time>
             </p>
           </button>
         </aside>
 
         <section aria-live="polite" class="flex flex-col gap-3">
           <p v-if="loadingDetail" role="status" class="text-sm text-muted">
-            A carregar dúvidas da sessão...
+            {{ t('A carregar dúvidas da sessão...') }}
           </p>
 
           <BaseCard v-else-if="detailError" class="p-6">
-            <p role="alert" class="text-sm font-medium text-pen">{{ detailError.message }}</p>
+            <p role="alert" class="text-sm font-medium text-pen">{{ translateMessage(detailError.message) }}</p>
             <BaseButton
               v-if="detailError.retryable"
               class="mt-4"
@@ -180,13 +181,13 @@ watch([() => props.code, selectedSessionId, detailRetry], async ([code, id], _, 
               size="sm"
               @click="detailRetry++"
             >
-              Tentar novamente
+              {{ t('Tentar novamente') }}
             </BaseButton>
           </BaseCard>
 
           <template v-else-if="sessionDetail">
             <BaseCard v-if="sessionDetail.questions.length === 0" class="p-6 text-center">
-              <p class="text-sm text-muted">Esta sessão não teve dúvidas registadas.</p>
+              <p class="text-sm text-muted">{{ t('Esta sessão não teve dúvidas registadas.') }}</p>
             </BaseCard>
 
             <div
@@ -201,14 +202,14 @@ watch([() => props.code, selectedSessionId, detailRetry], async ([code, id], _, 
                 :question="q.text"
                 :votes="q.votes"
                 :status="q.status"
-                :status-text="q.status === 'answered' ? 'Answered' : 'Pending'"
+                :status-text="t(q.status === 'answered' ? 'Answered' : 'Pending')"
                 disabled
               >
                 <template #metadata>
                   <span class="text-xs text-muted tabular-nums">
-                    {{ new Date(q.createdAt).toLocaleString('pt-PT') }}
+                    {{ new Date(q.createdAt).toLocaleString(locale) }}
                     <template v-if="q.answeredAt">
-                      · Answered {{ new Date(q.answeredAt).toLocaleString('pt-PT') }}
+                      {{ t('· Answered') }} {{ new Date(q.answeredAt).toLocaleString(locale) }}
                     </template>
                   </span>
                 </template>

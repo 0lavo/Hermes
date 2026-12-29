@@ -6,6 +6,7 @@ import App from '@/App.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import StudentQuestionCard from '@/components/ui/StudentQuestionCard.vue'
 import router from '@/router'
+import { setLanguage } from '@/i18n'
 import { archiveRoom, createRoom, deleteRoomPermanently, getJoinedRooms, getMyRooms, getRoomDetails, startRoom, endRoom, joinRoom, type JoinedRoom, type Room, type RoomDetails } from '@/services/roomService'
 import { answerQuestion, createQuestion, deleteQuestion, getQuestions, setQuestionClarification, type AnswerQuestionResponse, type QuestionItem } from '@/services/questionService'
 import { joinRoomGroup, leaveRoomGroup, onRoomQuestionsChanged, onRoomRecovery, onSessionEnded } from '@/services/signalRService'
@@ -83,6 +84,7 @@ describe('Student classroom navigation', () => {
   let wrapper: ReturnType<typeof mount>
 
   beforeEach(async () => {
+    setLanguage('en')
     vi.resetAllMocks()
     auth.authenticated = true
     auth.logout.mockImplementation(() => { auth.authenticated = false })
@@ -110,6 +112,7 @@ describe('Student classroom navigation', () => {
 
   afterEach(() => {
     wrapper.unmount()
+    setLanguage('pt')
     vi.restoreAllMocks()
   })
 
@@ -200,8 +203,7 @@ describe('Student classroom navigation', () => {
       vi.mocked(getRoomDetails).mockResolvedValueOnce(details(code, true))
       await router.push(path)
       await flushPromises()
-      const label = path === '/app' ? 'Entrar numa sala'
-        : path === '/MyRooms' ? 'Join a room' : 'Join another classroom'
+      const label = path === '/session-ended' ? 'Join another classroom' : 'Join a room'
       await button(label).trigger('click')
       await wrapper.get('#join-room-code').setValue(code)
       await wrapper.findAll('input[type="radio"]')[0]!.setValue()
@@ -296,7 +298,7 @@ describe('Student classroom navigation', () => {
     rejectRequest(rateLimitError)
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain(
-      'Limite de pedidos atingido. Aguarda 30s e tenta novamente.',
+      'Rate limit reached. Wait 30s and try again.',
     )
     expect(input.element.value).toBe(draft)
 
@@ -722,11 +724,11 @@ describe('Student classroom navigation', () => {
     expect(joinRoom).not.toHaveBeenCalled()
     expect(router.currentRoute.value.name).toBe('MyRooms')
 
-    await button('Cancelar').trigger('click')
+    await button('Cancel').trigger('click')
     await button('Join a room').trigger('click')
     expect(wrapper.find('#join-room-code').exists()).toBe(true)
     expect(wrapper.findAll<HTMLInputElement>('[role="dialog"] input[type="radio"]:checked')).toHaveLength(0)
-    await button('Cancelar').trigger('click')
+    await button('Cancel').trigger('click')
     expect(joinRoom).not.toHaveBeenCalled()
 
     await button('Rejoin room').trigger('click')
@@ -753,7 +755,7 @@ describe('Student classroom navigation', () => {
 
     expect(joinRoom).toHaveBeenCalledExactlyOnceWith(code, true)
     const modal = wrapper.get('[role="dialog"]')
-    expect(modal.get('[role="alert"]').text()).toBe('Esta sala não tem uma sessão ativa.')
+    expect(modal.get('[role="alert"]').text()).toBe('This room does not have an active session.')
     expect(modal.get<HTMLButtonElement>('button[type="submit"]').element.disabled).toBe(true)
     await modal.get('form').trigger('submit')
     expect(joinRoom).toHaveBeenCalledExactlyOnceWith(code, true)
@@ -761,7 +763,7 @@ describe('Student classroom navigation', () => {
     expect(router.currentRoute.value.name).toBe('MyRooms')
     expect(joinRoomGroup).not.toHaveBeenCalled()
 
-    await button('Cancelar').trigger('click')
+    await button('Cancel').trigger('click')
     const joined = wrapper.get('#joined-rooms-panel')
     expect(joined.text()).toContain('Ended')
     expect(joined.findAll('button')).toHaveLength(0)

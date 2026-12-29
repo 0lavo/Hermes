@@ -1,6 +1,7 @@
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { language } from '@/i18n'
 import { activateGoogleIdentity } from '@/services/googleIdentity'
 
 const emit = defineEmits<{
@@ -35,8 +36,15 @@ function renderGoogleButton() {
     text: 'signin_with',
     shape: 'rectangular',
     width,
+    locale: language.value === 'pt' ? 'pt_PT' : 'en_GB',
   })
 }
+
+watch(language, () => {
+  if (!deactivateGoogleIdentity) return
+  lastRenderedWidth = 0
+  renderGoogleButton()
+})
 
 function initializeGoogle() {
   if (!buttonContainer.value) return
