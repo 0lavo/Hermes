@@ -98,7 +98,7 @@ describe('RoomHistoryView', () => {
     for (const date of [session.startedAt, session.endedAt]) {
       expect(wrapper.get(`time[datetime="${date}"]`).text()).toBe(new Date(date).toLocaleString('pt-PT'))
     }
-    expect(wrapper.text()).toContain('Anonymous')
+    expect(wrapper.text()).toContain('Anónimo')
     expect(wrapper.text()).toContain('Mariana Silva')
     expect(wrapper.text()).toContain('Dúvida anónima')
     expect(signalRService.connect).not.toHaveBeenCalled()

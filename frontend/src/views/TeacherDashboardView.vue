@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, translateMessage } from '@/i18n'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
@@ -176,7 +177,7 @@ onBeforeUnmount(() => {
         :disabled="leaving"
         @click="returnToMyRooms"
       >
-        My Rooms
+        {{ t('My Rooms') }}
       </BaseButton>
       <BaseButton
         variant="danger"
@@ -184,7 +185,7 @@ onBeforeUnmount(() => {
         :disabled="!room || roomLoading || Boolean(roomError) || ending || leaving"
         @click="openEndModal"
       >
-        End session
+        {{ t('End session') }}
       </BaseButton>
     </HermesHeader>
 
@@ -194,54 +195,54 @@ onBeforeUnmount(() => {
           <p class="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[15px] text-muted tabular-nums">
             <span class="inline-flex items-center gap-1.5 font-semibold text-live">
               <span class="h-2 w-2 rounded-full bg-live animate-pulse motion-reduce:animate-none" aria-hidden="true" />
-              Live
+              {{ t('Live') }}
             </span>
             <span aria-hidden="true">·</span>
-            <span>{{ sortedQuestions.length }} {{ sortedQuestions.length === 1 ? 'question' : 'questions' }} · by votes</span>
+            <span>{{ t(sortedQuestions.length === 1 ? '{count} question' : '{count} questions', { count: sortedQuestions.length }) }} {{ t('· by votes') }}</span>
           </p>
         </template>
       </RoomHeader>
 
       <p v-if="roomLoading" role="status" class="text-sm text-muted">
-        Loading classroom...
+        {{ t('Loading classroom...') }}
       </p>
       <BaseCard v-else-if="roomError">
-        <p role="alert" class="mb-3 text-sm font-medium text-pen">{{ roomError }}</p>
+        <p role="alert" class="mb-3 text-sm font-medium text-pen">{{ translateMessage(roomError) }}</p>
         <div class="flex flex-wrap gap-2">
-          <BaseButton variant="secondary" @click="syncRoom(true)">Try again</BaseButton>
-          <BaseButton variant="secondary" @click="returnToMyRooms">My Rooms</BaseButton>
+          <BaseButton variant="secondary" @click="syncRoom(true)">{{ t('Try again') }}</BaseButton>
+          <BaseButton variant="secondary" @click="returnToMyRooms">{{ t('My Rooms') }}</BaseButton>
         </div>
       </BaseCard>
 
       <section v-else-if="room && !leaving" aria-labelledby="questions-heading">
-        <h2 id="questions-heading" class="sr-only">Class questions</h2>
+        <h2 id="questions-heading" class="sr-only">{{ t('Class questions') }}</h2>
         <BaseCard v-if="connectionError" class="mb-4">
-          <p role="status" class="mb-3 text-sm text-graphite">{{ connectionError }}</p>
-          <BaseButton variant="secondary" @click="syncRoom(true)">Reconnect</BaseButton>
+          <p role="status" class="mb-3 text-sm text-graphite">{{ translateMessage(connectionError) }}</p>
+          <BaseButton variant="secondary" @click="syncRoom(true)">{{ t('Reconnect') }}</BaseButton>
         </BaseCard>
         <p
           v-if="isLoading && !sortedQuestions.length"
           role="status"
           class="text-sm text-muted"
         >
-          Loading questions...
+          {{ t('Loading questions...') }}
         </p>
         <BaseCard v-if="loadError" class="mb-4">
-          <p role="alert" class="mb-3 text-sm font-medium text-pen">{{ loadError }}</p>
+          <p role="alert" class="mb-3 text-sm font-medium text-pen">{{ translateMessage(loadError) }}</p>
           <BaseButton variant="secondary" :disabled="isLoading" @click="refreshQuestions">
-            Try again
+            {{ t('Try again') }}
           </BaseButton>
         </BaseCard>
         <BaseCard v-if="!isLoading && !loadError && !sortedQuestions.length" class="py-12 text-center">
-          <p class="text-lg font-semibold text-ink">No questions yet</p>
-          <p class="mt-2 text-sm text-muted">Students join with code</p>
+          <p class="text-lg font-semibold text-ink">{{ t('No questions yet') }}</p>
+          <p class="mt-2 text-sm text-muted">{{ t('Students join with code') }}</p>
           <p class="mt-1 text-6xl font-extrabold tracking-[0.08em] text-biro tabular-nums sm:text-7xl">{{ room.code }}</p>
           <p class="mx-auto mt-3 max-w-md text-sm text-muted">
-            Their questions appear here, ranked by votes.
+            {{ t('Their questions appear here, ranked by votes.') }}
           </p>
         </BaseCard>
         <p v-if="actionError" role="alert" class="mb-4 text-sm font-medium text-pen">
-          {{ actionError }}
+          {{ translateMessage(actionError) }}
         </p>
         <TransitionGroup
           v-if="sortedQuestions.length"
@@ -260,7 +261,7 @@ onBeforeUnmount(() => {
               :votes="question.votes"
               :status="question.status"
               :needs-clarification="question.needsClarification"
-              status-text="Pending"
+              :status-text="t('Pending')"
             >
               <template #actions>
                 <div class="flex flex-wrap gap-2">
@@ -272,7 +273,7 @@ onBeforeUnmount(() => {
                       :aria-busy="isUpdatingClarification(question.id)"
                       @click="toggleClarification(question.id)"
                     >
-                      {{ question.needsClarification ? 'Clear clarification flag' : 'Flag for clarification' }}
+                      {{ t(question.needsClarification ? 'Clear clarification flag' : 'Flag for clarification') }}
                     </BaseButton>
                     <BaseButton
                       size="sm"
@@ -281,7 +282,7 @@ onBeforeUnmount(() => {
                       :aria-busy="isAnswering(question.id)"
                       @click="markAsAnswered(question.id)"
                     >
-                      {{ isAnswering(question.id) ? 'Marking...' : 'Mark as Answered' }}
+                      {{ t(isAnswering(question.id) ? 'Marking...' : 'Mark as Answered') }}
                     </BaseButton>
                   </template>
                   <BaseButton
@@ -291,7 +292,7 @@ onBeforeUnmount(() => {
                     :aria-busy="isDeleting(question.id)"
                     @click="requestDeleteQuestion({ id: question.id, text: question.text })"
                   >
-                    {{ isDeleting(question.id) ? 'Removing...' : 'Delete question' }}
+                    {{ isDeleting(question.id) ? t('Removing...') : t('Delete question') }}
                   </BaseButton>
                 </div>
               </template>
@@ -305,17 +306,17 @@ onBeforeUnmount(() => {
       :open="questionToDelete !== null"
       :close-on-backdrop="!questionToDelete || !isDeleting(questionToDelete.id)"
       :close-on-escape="!questionToDelete || !isDeleting(questionToDelete.id)"
-      title="Delete question"
+      :title="t('Delete question')"
       @close="cancelDeleteQuestion"
     >
       <p class="text-sm text-graphite mb-5">
-        Are you sure you want to permanently remove this question and its votes? It will not appear in session history.
+        {{ t('Are you sure you want to permanently remove this question and its votes? It will not appear in session history.') }}
       </p>
       <p v-if="questionToDelete" class="mb-5 rounded-lg border border-rule bg-panel-2 p-3 text-sm text-ink break-words">
         {{ questionToDelete.text }}
       </p>
       <p v-if="deleteError" role="alert" class="mb-4 rounded-lg bg-pen-soft p-3 text-sm font-medium text-pen">
-        {{ deleteError }}
+        {{ translateMessage(deleteError) }}
       </p>
       <div class="flex flex-col-reverse sm:flex-row justify-end gap-2.5">
         <BaseButton
@@ -325,7 +326,7 @@ onBeforeUnmount(() => {
           :disabled="Boolean(questionToDelete && isDeleting(questionToDelete.id))"
           @click="cancelDeleteQuestion"
         >
-          Cancel
+          {{ t('Cancel') }}
         </BaseButton>
         <BaseButton
           type="button"
@@ -334,7 +335,7 @@ onBeforeUnmount(() => {
           :disabled="Boolean(questionToDelete && isDeleting(questionToDelete.id))"
           @click="confirmDeleteQuestion"
         >
-          {{ questionToDelete && isDeleting(questionToDelete.id) ? 'Removing...' : 'Delete question' }}
+          {{ questionToDelete && isDeleting(questionToDelete.id) ? t('Removing...') : t('Delete question') }}
         </BaseButton>
       </div>
     </BaseModal>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { ref } from 'vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -33,57 +34,57 @@ const handleDemoSubmit = () => {
           Hermes UI Foundation
         </span>
         <h1 class="text-2xl md:text-3xl font-bold mt-1">
-          Design System & Component Playground
+          {{ t('Design System & Component Playground') }}
         </h1>
       </div>
 
       <!-- Secção 1: Botões e Tipo por Defeito -->
       <section class="rounded-xl border border-rule bg-panel p-6 flex flex-col gap-5">
         <div>
-          <h2 class="text-lg font-bold">1. BaseButton (Variantes, Tamanhos e Safe Type)</h2>
+          <h2 class="text-lg font-bold">{{ t('1. BaseButton (Variantes, Tamanhos e Safe Type)') }}</h2>
           <p class="text-sm text-muted">
-            Todos os botões usam <code class="text-xs bg-panel-2 px-1.5 py-0.5 rounded">type="button"</code> por defeito para evitar submissões acidentais.
+            {{ t('Todos os botões usam') }} <code class="text-xs bg-panel-2 px-1.5 py-0.5 rounded">type="button"</code> {{ t('por defeito para evitar submissões acidentais.') }}
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-3">
-          <BaseButton variant="primary">Primary</BaseButton>
-          <BaseButton variant="secondary">Secondary</BaseButton>
-          <BaseButton variant="slate">Slate</BaseButton>
-          <BaseButton variant="warning">Warning</BaseButton>
-          <BaseButton variant="danger">Danger</BaseButton>
-          <BaseButton variant="ghost">Ghost</BaseButton>
-          <BaseButton disabled>Disabled</BaseButton>
+          <BaseButton variant="primary">{{ t('Primary') }}</BaseButton>
+          <BaseButton variant="secondary">{{ t('Secondary') }}</BaseButton>
+          <BaseButton variant="slate">{{ t('Slate') }}</BaseButton>
+          <BaseButton variant="warning">{{ t('Warning') }}</BaseButton>
+          <BaseButton variant="danger">{{ t('Danger') }}</BaseButton>
+          <BaseButton variant="ghost">{{ t('Ghost') }}</BaseButton>
+          <BaseButton disabled>{{ t('Disabled') }}</BaseButton>
         </div>
 
         <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-rule">
-          <BaseButton size="sm">Small (sm)</BaseButton>
-          <BaseButton size="md">Medium (md)</BaseButton>
-          <BaseButton size="lg">Large (lg)</BaseButton>
+          <BaseButton size="sm">{{ t('Small (sm)') }}</BaseButton>
+          <BaseButton size="md">{{ t('Medium (md)') }}</BaseButton>
+          <BaseButton size="lg">{{ t('Large (lg)') }}</BaseButton>
         </div>
       </section>
 
       <!-- Secção 2: Badges -->
       <section class="rounded-xl border border-rule bg-panel p-6 flex flex-col gap-4">
         <div>
-          <h2 class="text-lg font-bold">2. BaseBadge (Estados Semânticos)</h2>
+          <h2 class="text-lg font-bold">{{ t('2. BaseBadge (Estados Semânticos)') }}</h2>
           <p class="text-sm text-muted">
-            Indicadores de estado de sala e etiquetas de tópico.
+            {{ t('Indicadores de estado de sala e etiquetas de tópico.') }}
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-3">
-          <BaseBadge variant="live">Live</BaseBadge>
-          <BaseBadge variant="ready">Ready</BaseBadge>
-          <BaseBadge variant="ended">Ended</BaseBadge>
-          <BaseBadge variant="tag">#EngenhariaDeSoftware</BaseBadge>
+          <BaseBadge variant="live">{{ t('Live') }}</BaseBadge>
+          <BaseBadge variant="ready">{{ t('Ready') }}</BaseBadge>
+          <BaseBadge variant="ended">{{ t('Ended') }}</BaseBadge>
+          <BaseBadge variant="tag">{{ t('#EngenhariaDeSoftware') }}</BaseBadge>
         </div>
       </section>
 
       <!-- Secção 3: Formulários (BaseInput) -->
       <section class="rounded-xl border border-rule bg-panel p-6 md:p-8 flex flex-col gap-5">
         <h2 class="text-xl font-bold text-ink">
-          3. Formulários (BaseInput)
+          {{ t('3. Formulários (BaseInput)') }}
         </h2>
 
         <form @submit.prevent="handleDemoSubmit" class="flex flex-col gap-5 max-w-md">
@@ -91,7 +92,7 @@ const handleDemoSubmit = () => {
             id="test-email"
             v-model="sampleEmail"
             type="email"
-            label="EMAIL DO UTILIZADOR"
+            :label="t('EMAIL DO UTILIZADOR')"
             placeholder="dr.lee@university.edu"
           />
 
@@ -100,19 +101,19 @@ const handleDemoSubmit = () => {
             v-model="sampleRoomName"
             type="textarea"
             :rows="4"
-            label="pergunta"
-            placeholder="Type your question here..."
+            :label="t('pergunta')"
+            :placeholder="t('Type your question here...')"
           />
 
           <div class="flex flex-wrap items-center gap-3 pt-1">
             <BaseButton type="submit" variant="primary">
-              Enviar
+              {{ t('Enviar') }}
             </BaseButton>
             <BaseButton
               variant="secondary"
               @click="formFeedback = 'Ação cancelada (o formulário não foi submetido).'"
             >
-              Cancelar
+              {{ t('Cancelar') }}
             </BaseButton>
           </div>
         </form>
@@ -128,15 +129,15 @@ const handleDemoSubmit = () => {
       <!-- Secção 4: Modal Interativo -->
       <section class="rounded-xl border border-rule bg-panel p-6 flex flex-col gap-4">
         <div>
-          <h2 class="text-lg font-bold">4. BaseModal (Fecho com Esc, Overlay ou Botão)</h2>
+          <h2 class="text-lg font-bold">{{ t('4. BaseModal (Fecho com Esc, Overlay ou Botão)') }}</h2>
           <p class="text-sm text-muted">
-            Abre o modal abaixo e testa fechar pressionando a tecla <kbd class="text-xs px-1.5 py-0.5 rounded border border-rule-strong bg-panel-2">Esc</kbd>.
+            {{ t('Abre o modal abaixo e testa fechar pressionando a tecla') }} <kbd class="text-xs px-1.5 py-0.5 rounded border border-rule-strong bg-panel-2">Esc</kbd>.
           </p>
         </div>
 
         <div>
           <BaseButton variant="primary" @click="isModalOpen = true">
-            Abrir Modal de Teste
+            {{ t('Abrir Modal de Teste') }}
           </BaseButton>
         </div>
       </section>
@@ -144,9 +145,9 @@ const handleDemoSubmit = () => {
       <!-- Secção 5: StudentQuestionCard (Público vs. Anónimo) -->
       <section class="flex flex-col gap-4">
         <div>
-          <h2 class="text-lg font-bold">5. StudentQuestionCard (Autor Visível vs. Anónimo)</h2>
+          <h2 class="text-lg font-bold">{{ t('5. StudentQuestionCard (Autor Visível vs. Anónimo)') }}</h2>
           <p class="text-sm text-muted">
-            Testa o voto (dimensões fixas antes/depois) e verifica que o cartão anónimo oculta o nome real do autor.
+            {{ t('Testa o voto (dimensões fixas antes/depois) e verifica que o cartão anónimo oculta o nome real do autor.') }}
           </p>
         </div>
 
@@ -160,7 +161,7 @@ const handleDemoSubmit = () => {
             @vote="demoQuestionVoted = !demoQuestionVoted"
             tag="Segurança"
             status="live"
-            status-text="Open"
+            :status-text="t('Open')"
           />
 
           <StudentQuestionCard
@@ -179,27 +180,27 @@ const handleDemoSubmit = () => {
     <!-- Modal de Teste -->
     <BaseModal
       :open="isModalOpen"
-      title="Criar Nova Sala (Teste)"
+      :title="t('Criar Nova Sala (Teste)')"
       @close="isModalOpen = false"
     >
       <div class="flex flex-col gap-4">
         <p class="text-sm text-graphite">
-          Este modal fecha ao clicar no <strong>✕</strong>, ao clicar fora da janela ou ao carregar na tecla <strong>Esc</strong>.
+          {{ t('Este modal fecha ao clicar no') }} <strong>✕</strong>{{ t(', ao clicar fora da janela ou ao carregar na tecla') }} <strong>Esc</strong>.
         </p>
 
         <BaseInput
           id="modal-code-input"
           v-model="modalInput"
-          label="Código de Acesso da Sala"
-          placeholder="Ex: HERMES-2026"
+          :label="t('Código de Acesso da Sala')"
+          :placeholder="t('Ex: HERMES-2026')"
         />
 
         <div class="flex justify-end gap-3 pt-2">
           <BaseButton variant="secondary" @click="isModalOpen = false">
-            Cancelar
+            {{ t('Cancelar') }}
           </BaseButton>
           <BaseButton variant="primary" @click="isModalOpen = false">
-            Confirmar
+            {{ t('Confirmar') }}
           </BaseButton>
         </div>
       </div>

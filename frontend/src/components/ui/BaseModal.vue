@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { nextTick, onUnmounted, ref, useId, watch } from 'vue'
 
 interface Props {
@@ -169,7 +170,7 @@ onUnmounted(() => {
             <button
               type="button"
               @click="emit('close')"
-              aria-label="Fechar modal"
+              :aria-label="t('Fechar modal')"
               class="ml-auto -mr-2 min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-muted hover:bg-panel-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-biro cursor-pointer"
             >
               <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">

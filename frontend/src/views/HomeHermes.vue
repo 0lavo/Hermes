@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, translateMessage } from '@/i18n'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import hermesBird from '@/assets/hermesBird.svg'
@@ -76,6 +77,7 @@ const previewQuestions = ref<PreviewQuestion[]>([
     status: 'answered',
   },
 ])
+const demoQuestionCount = previewQuestions.value.length
 const sortedPreviewQuestions = computed(() => [...previewQuestions.value].sort(compareQuestions))
 
 function scrollToSection(sectionId: string) {
@@ -187,7 +189,7 @@ const features = [
         class="max-sm:hidden!"
         @click="scrollToSection('how-it-works')"
       >
-        How It Works
+        {{ t('How It Works') }}
       </BaseButton>
 
       <BaseButton
@@ -196,12 +198,12 @@ const features = [
         class="max-sm:hidden!"
         @click="scrollToSection('features')"
       >
-        Features
+        {{ t('Features') }}
       </BaseButton>
 
       <ThemeToggle />
       <BaseButton variant="secondary" class="shrink-0" @click="goToAccount">
-        {{ auth.isAuthenticated ? 'My Rooms' : 'Login' }}
+        {{ auth.isAuthenticated ? t('My Rooms') : t('Login') }}
       </BaseButton>
     </HermesHeader>
 
@@ -215,7 +217,7 @@ const features = [
           <div class="mb-6 size-36 overflow-hidden rounded-full border border-rule bg-[#fefefe] sm:size-44">
             <img
               :src="hermesBird"
-              alt="Hermes messenger bird mascot"
+              :alt="t('Hermes messenger bird mascot')"
               class="size-full scale-125 select-none object-cover"
             />
           </div>
@@ -223,10 +225,10 @@ const features = [
           <h1
             class="text-5xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight leading-[1.02] text-ink"
           >
-            No question<br />
-            should go<br />
+            {{ t('No question') }}<br />
+            {{ t('should go') }}<br />
             <span class="relative inline-block">
-              unanswered.
+              {{ t('unanswered.') }}
               <svg
                 class="headline-underline absolute -bottom-3 left-0 h-4 w-full text-pen"
                 viewBox="0 0 300 16"
@@ -246,25 +248,25 @@ const features = [
           </h1>
 
           <p class="mt-8 max-w-lg text-lg text-muted leading-relaxed">
-            Participate, clear up doubts, and learn together in real time.
+            {{ t('Participate, clear up doubts, and learn together in real time.') }}
           </p>
 
           <div class="mt-8 flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
             <BaseButton variant="primary" size="lg" @click="goToRegister">
-              Get started
+              {{ t('Get started') }}
             </BaseButton>
 
             <BaseButton variant="secondary" size="lg" @click="goToLogin">
-              I already have an account
+              {{ t('I already have an account') }}
             </BaseButton>
           </div>
 
           <div class="mt-4 flex flex-wrap gap-1 sm:hidden">
             <BaseButton variant="ghost" size="sm" @click="scrollToSection('how-it-works')">
-              How It Works
+              {{ t('How It Works') }}
             </BaseButton>
             <BaseButton variant="ghost" size="sm" @click="scrollToSection('features')">
-              Explore Features
+              {{ t('Explore Features') }}
             </BaseButton>
           </div>
         </div>
@@ -273,16 +275,16 @@ const features = [
         <div class="min-w-0 rounded-xl border border-rule bg-panel shadow-[0_12px_32px_-16px_rgb(11_14_20/0.25)]">
           <div class="flex items-start justify-between gap-3 border-b border-rule px-5 py-4">
             <div class="min-w-0">
-              <h2 id="demo-questions-heading" class="text-lg font-bold text-ink">Software Engineering</h2>
+              <h2 id="demo-questions-heading" class="text-lg font-bold text-ink">{{ t('Software Engineering') }}</h2>
               <p class="mt-0.5 text-sm text-muted tabular-nums">
-                Room 482916 · 24 participants
+                {{ t('Room 482916 · 24 participants') }}
               </p>
             </div>
             <div class="flex shrink-0 flex-wrap items-center justify-end gap-2">
-              <span class="rounded-md bg-panel-2 px-2 py-1 text-xs font-semibold text-muted">Demo</span>
+              <span class="rounded-md bg-panel-2 px-2 py-1 text-xs font-semibold text-muted">{{ t('Demo') }}</span>
               <span class="inline-flex items-center gap-1.5 rounded-md bg-live-soft px-2 py-1 text-xs font-semibold text-live">
                 <span class="h-1.5 w-1.5 rounded-full bg-live animate-pulse motion-reduce:animate-none" />
-                Live session
+                {{ t('Live session') }}
               </span>
             </div>
           </div>
@@ -299,14 +301,14 @@ const features = [
                 compact
                 :author="q.author ?? undefined"
                 :anonymous="q.author === null"
-                :question="q.question"
+                :question="q.id <= demoQuestionCount ? translateMessage(q.question) : q.question"
                 :votes="q.votes"
                 :voted-by-me="q.voted"
                 :status="q.status"
                 @vote="togglePreviewVote(q)"
               >
                 <template v-if="q.status === 'pending'" #metadata>
-                  <span class="text-xs text-muted">{{ q.timeAgo }}</span>
+                  <span class="text-xs text-muted">{{ translateMessage(q.timeAgo) }}</span>
                 </template>
               </StudentQuestionCard>
             </li>
@@ -317,7 +319,7 @@ const features = [
             class="flex items-center gap-2 border-t border-rule px-5 py-3"
           >
             <label for="quick-question-input" class="sr-only">
-              Type a sample question
+              {{ t('Type a sample question') }}
             </label>
             <input
               id="quick-question-input"
@@ -325,12 +327,12 @@ const features = [
               v-model="quickQuestion"
               :maxlength="QUESTION_MAX_LENGTH"
               type="text"
-              placeholder="Try typing a question here..."
+              :placeholder="t('Try typing a question here...')"
               class="min-h-11 min-w-0 flex-1 rounded-lg border border-rule-strong bg-panel px-3 text-sm text-ink placeholder:text-muted focus:outline-none focus:border-biro focus:ring-2 focus:ring-biro/20"
             />
             <button
               type="submit"
-              aria-label="Send sample question"
+              :aria-label="t('Send sample question')"
               class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-biro text-on-biro transition-colors duration-150 hover:bg-biro-hover cursor-pointer"
             >
               <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -347,10 +349,10 @@ const features = [
       <div class="max-w-6xl mx-auto">
         <div class="max-w-xl mb-12">
           <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-ink">
-            How It Works
+            {{ t('How It Works') }}
           </h2>
           <p class="mt-3 text-muted">
-            Move from initial curiosity to shared clarity in a few straightforward steps.
+            {{ t('Move from initial curiosity to shared clarity in a few straightforward steps.') }}
           </p>
         </div>
 
@@ -364,10 +366,10 @@ const features = [
               {{ index + 1 }}
             </span>
             <h3 class="mt-5 text-xl font-bold text-ink">
-              {{ step.title }}
+              {{ translateMessage(step.title) }}
             </h3>
             <p class="mt-2 text-[15px] text-muted leading-relaxed">
-              {{ step.description }}
+              {{ translateMessage(step.description) }}
             </p>
           </li>
         </ol>
@@ -379,10 +381,10 @@ const features = [
       <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-[1fr_2fr] gap-10 lg:gap-16">
         <div>
           <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-ink">
-            Features Built for Impact
+            {{ t('Features Built for Impact') }}
           </h2>
           <p class="mt-3 text-muted">
-            See how live question cards, voting, and anonymity keep every session engaging.
+            {{ t('See how live question cards, voting, and anonymity keep every session engaging.') }}
           </p>
         </div>
 
@@ -441,16 +443,16 @@ const features = [
                 <polyline points="2 17 12 22 22 17" />
                 <polyline points="2 12 12 17 22 12" />
               </svg>
-              {{ item.title }}
+              {{ translateMessage(item.title) }}
               <span
                 v-if="item.planned"
                 class="rounded-md bg-panel-2 px-2 py-1 text-xs font-semibold text-muted"
               >
-                Planned
+                {{ t('Planned') }}
               </span>
             </dt>
             <dd class="mt-2 text-[15px] text-muted leading-relaxed">
-              {{ item.description }}
+              {{ translateMessage(item.description) }}
             </dd>
           </div>
         </dl>
@@ -464,22 +466,22 @@ const features = [
         <span class="text-xl font-extrabold tracking-tight text-biro">
           hermes
         </span>
-        <p>© {{ new Date().getFullYear() }} hermes. All rights reserved.</p>
+        <p>© {{ new Date().getFullYear() }} {{ t('hermes. All rights reserved.') }}</p>
       </div>
     </footer>
 
     <BaseModal
       :open="joinModalOpen"
-      title="Join a Room"
+      :title="t('Join a Room')"
       @close="joinModalOpen = false"
     >
       <form @submit.prevent="handleJoinRoom" class="flex flex-col gap-4">
         <BaseInput
           id="room-code-input"
           v-model="roomCode"
-          label="Room Code"
-          placeholder="e.g. HRM-2026"
-          hint="Enter the room code shared for your session."
+          :label="t('Room Code')"
+          :placeholder="t('e.g. HRM-2026')"
+          :hint="t('Enter the room code shared for your session.')"
           required
         />
 
@@ -489,10 +491,10 @@ const features = [
             type="button"
             @click="joinModalOpen = false"
           >
-            Cancel
+            {{ t('Cancel') }}
           </BaseButton>
           <BaseButton variant="primary" type="submit">
-            Join Room
+            {{ t('Join Room') }}
           </BaseButton>
         </div>
       </form>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { computed, ref, useId, watch } from 'vue'
 
 type InputType =
@@ -132,7 +133,7 @@ function handleInput(event: Event) {
         v-if="isPasswordField"
         type="button"
         :disabled="disabled"
-        :aria-label="showPassword ? 'Ocultar palavra-passe' : 'Mostrar palavra-passe'"
+        :aria-label="showPassword ? t('Ocultar palavra-passe') : t('Mostrar palavra-passe')"
         :aria-pressed="showPassword"
         @click="showPassword = !showPassword"
         class="absolute right-1.5 inline-flex h-9 w-9 items-center justify-center rounded-md text-muted transition-colors duration-150 hover:bg-panel-2 hover:text-ink focus:outline-none focus:ring-2 focus:ring-biro/30 disabled:pointer-events-none disabled:opacity-50 cursor-pointer"

@@ -5,7 +5,7 @@ interface GoogleId {
   }) => void
   renderButton: (
     element: HTMLElement,
-    options: { theme: string; size: string; text: string; shape: string; width: number },
+    options: { theme: string; size: string; text: string; shape: string; width: number; locale: string },
   ) => void
 }
 

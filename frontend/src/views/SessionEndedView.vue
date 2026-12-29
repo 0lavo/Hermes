@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { ref } from 'vue'
 
 import JoinRoomModal from '@/components/rooms/JoinRoomModal.vue'
@@ -17,23 +18,23 @@ const { enterStudentRoom } = useStudentRoomNavigation()
     <main class="flex flex-1 items-center justify-center px-6 pb-24 pt-12 text-center">
       <div class="w-full max-w-2xl">
         <h1 class="text-4xl font-bold tracking-tight text-ink text-balance sm:text-6xl">
-          That’s a wrap. Stay curious.
+          {{ t('That’s a wrap. Stay curious.') }}
         </h1>
 
         <p class="mt-5 text-base text-muted sm:text-lg">
-          Your teacher has ended this session.
+          {{ t('Your teacher has ended this session.') }}
         </p>
 
         <div class="mx-auto mt-8 flex w-fit max-w-full flex-col items-center gap-4">
           <BaseButton size="lg" @click="isJoinOpen = true">
-            Join another classroom
+            {{ t('Join another classroom') }}
           </BaseButton>
 
           <RouterLink
             :to="{ name: 'MyRooms' }"
             class="rounded-sm text-sm font-semibold text-biro underline-offset-4 hover:underline"
           >
-            My Rooms
+            {{ t('My Rooms') }}
           </RouterLink>
         </div>
       </div>

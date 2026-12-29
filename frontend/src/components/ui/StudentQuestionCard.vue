@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n'
 import { computed } from 'vue'
 import BaseBadge from './BaseBadge.vue'
 
@@ -26,7 +27,6 @@ const props = withDefaults(defineProps<Props>(), {
   voting: false,
   disabled: false,
   status: 'live',
-  statusText: 'Open',
 })
 
 const emit = defineEmits<{
@@ -34,13 +34,13 @@ const emit = defineEmits<{
 }>()
 
 const displayAuthor = computed(() =>
-  props.anonymous ? 'Anonymous' : props.author,
+  props.anonymous ? t('Anonymous') : props.author,
 )
 
 const voteLabel = computed(() =>
   props.votedByMe
-    ? 'Remove your vote'
-    : 'Vote for this question',
+    ? t('Remove your vote')
+    : t('Vote for this question'),
 )
 
 const voteDisabled = computed(() =>
@@ -73,7 +73,7 @@ function handleVote() {
         :class="answered ? 'text-muted' : 'text-biro'"
       >
         <span class="text-[28px] font-bold leading-none tabular-nums">{{ votes }}</span>
-        <span class="mt-1 text-xs font-medium text-muted">{{ votes === 1 ? 'vote' : 'votes' }}</span>
+        <span class="mt-1 text-xs font-medium text-muted">{{ votes === 1 ? t('vote') : t('votes') }}</span>
       </div>
 
       <!-- Botão de voto (aluno) -->
@@ -152,7 +152,7 @@ function handleVote() {
           v-if="anonymous && !readOnly"
           class="rounded-md bg-panel-2 px-2 py-0.5 text-xs font-medium text-graphite"
         >
-          Anonymous to teacher & peers
+          {{ t('Anonymous to teacher & peers') }}
         </span>
 
         <BaseBadge v-if="tag" variant="tag">
@@ -160,7 +160,7 @@ function handleVote() {
         </BaseBadge>
 
         <BaseBadge v-if="status === 'pending' && needsClarification" variant="ready">
-          Needs clarification
+          {{ t('Needs clarification') }}
         </BaseBadge>
 
         <!-- Uma dúvida em aberto é o estado normal: o texto fica só para leitores de ecrã. -->
@@ -177,11 +177,11 @@ function handleVote() {
           >
             <path d="m3.5 8 3 3 6-6" />
           </svg>
-          Answered
+          {{ t('Answered') }}
         </BaseBadge>
         <slot name="metadata" />
       </div>
-      <span v-if="!answered" class="sr-only">{{ statusText }}</span>
+      <span v-if="!answered" class="sr-only">{{ statusText ?? t('Open') }}</span>
     </div>
 
     <div v-if="$slots.actions" class="w-full pt-1 sm:w-auto sm:shrink-0 sm:self-center sm:pt-0">

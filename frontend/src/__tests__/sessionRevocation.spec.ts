@@ -126,9 +126,9 @@ describe('Revogação de sessões no frontend', () => {
     await flushPromises()
 
     if (name === 'MyRooms') {
-      Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Archive')!.click()
+      Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Arquivar')!.click()
       await flushPromises()
-      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((button) => button.textContent?.trim() === 'Archive')!.click()
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((button) => button.textContent?.trim() === 'Arquivar')!.click()
     }
     const config = await started.promise
     expect(config.headers.get('Authorization')).toBe('Bearer jwt-atual')
